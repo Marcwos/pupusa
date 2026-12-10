@@ -13,7 +13,7 @@ const CORS = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
-const VIBES = ['adorable', 'fantasy', 'chaotic', 'cosmic', 'wild', 'cyberpunk', 'mysterious']
+const VIBES = ['adorable', 'fantasy', 'chaotic', 'cosmic', 'wild', 'cyberpunk', 'mysterious', 'coastal', 'tropical']
 const RARITY_WEIGHTS: [string, number][] = [
   ['common', 44],
   ['uncommon', 28],
@@ -135,6 +135,7 @@ Deno.serve(async (req) => {
         ability: clip(identity.ability, 160),
         habitat: clip(identity.habitat, 120),
         pupusa_says: clip(identity.pupusa_says, 160) || null,
+        catchphrases: (Array.isArray(identity.catchphrases) ? identity.catchphrases : []).map((l) => clip(l, 120)).filter(Boolean).slice(0, 3),
         tags,
       })
       .select('*, creator:profiles(username, avatar)')
