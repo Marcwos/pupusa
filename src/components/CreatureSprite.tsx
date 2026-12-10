@@ -1,7 +1,7 @@
-import { AnimatePresence, motion, useReducedMotion, type TargetAndTransition } from 'motion/react'
+import { AnimatePresence, motion, useAnimate, useReducedMotion, type TargetAndTransition } from 'motion/react'
 import { memo, useEffect, useState } from 'react'
-import type { Effect, Interaction } from '../hooks/useWorld'
-import { imageUrl, RARITY_STYLE, type Creature } from '../lib/supabase'
+import type { Effect, Fight, Interaction } from '../hooks/useWorld'
+import { currentHp, imageUrl, isKO, RARITY_STYLE, type Creature } from '../lib/supabase'
 
 const LOOP = { repeat: Infinity, ease: 'easeInOut' } as const
 
@@ -11,9 +11,13 @@ const MOOD_LOOP: Record<string, TargetAndTransition> = {
   excited: { y: [0, -20, 0, -9, 0], rotate: [0, -4, 4, 0, 0], transition: { duration: 1, repeatDelay: 0.7, ...LOOP } },
   sleepy: { scaleY: [1, 0.95, 1], y: [2, 4, 2], rotate: -5, transition: { duration: 4, ...LOOP } },
   chaotic: { rotate: [0, -8, 8, -6, 6, 0], x: [0, -5, 5, -3, 3, 0], y: 0, transition: { duration: 0.9, repeatDelay: 1.2, ...LOOP } },
+  ko: { rotate: -78, y: 22, x: 0, scaleX: 1, scaleY: 1, transition: { type: 'spring', bounce: 0.5, duration: 0.8 } },
 }
 
-const REACTION: Record<Interaction, TargetAndTransition> = {
+type Reaction = Interaction | 'hit'
+
+const REACTION: Record<Reaction, TargetAndTransition> = {
+  hit: { x: [0, -12, 12, -9, 9, 0], rotate: [0, -10, 8, -4, 0], scale: [1, 0.9, 1], transition: { duration: 0.55 } },
   love: { y: [0, -48, 0, -14, 0], scale: [1, 1.14, 1, 1.04, 1], rotate: 0, transition: { duration: 0.9 } },
   fire: { x: [0, -7, 7, -7, 7, 0], scale: [1, 1.14, 1.14, 1.14, 1.14, 1], transition: { duration: 0.65 } },
   laugh: { rotate: [0, -12, 12, -12, 12, -6, 0], transition: { duration: 0.8 } },
@@ -29,16 +33,49 @@ type Props = {
   effect?: Effect
   sleeping?: boolean
   spawn?: boolean
+  fight?: Fight
+  /** Offset in pixels from this creature to its opponent, for the attacker's lunge. */
+  lunge?: { x: number; y: number }
   selected: boolean
   onSelect: (c: Creature) => void
 }
 
-export const CreatureSprite = memo(function CreatureSprite({ creature, effect, sleeping, spawn, selected, onSelect }: Props) {
+export const CreatureSprite = memo(function CreatureSprite({ creature, effect, sleeping, spawn, fight, lunge, selected, onSelect }: Props) {
   const reduce = useReducedMotion()
-  const isAsleep = sleeping ?? creature.mood === 'sleepy'
-  const baseMood = isAsleep ? 'sleepy' : creature.mood === 'sleepy' ? 'happy' : creature.mood
-  const [reacting, setReacting] = useState<Interaction | null>(null)
+  const ko = isKO(creature)
+  const hp = currentHp(creature)
+  const isAsleep = !ko && (sleeping ?? creature.mood === 'sleepy')
+  const baseMood = ko ? 'ko' : isAsleep ? 'sleepy' : creature.mood === 'sleepy' ? 'happy' : creature.mood
+  const [reacting, setReacting] = useState<Reaction | null>(null)
   const [wander, setWander] = useState({ x: 0, y: 0, flip: false })
+  const [lunging, setLunging] = useState(false)
+  const [scope, animate] = useAnimate()
+  const [, revive] = useState(0)
+
+  // Re-render when a knockout ends so the creature gets back up.
+  useEffect(() => {
+    if (!ko || !creature.ko_until) return
+    const t = setTimeout(() => revive((n) => n + 1), new Date(creature.ko_until).getTime() - Date.now() + 200)
+    return () => clearTimeout(t)
+  }, [ko, creature.ko_until])
+
+  // Duel choreography: the attacker dashes to its opponent; whoever lost gets hit.
+  useEffect(() => {
+    if (!fight) return
+    const timers: ReturnType<typeof setTimeout>[] = []
+    if (fight.role === 'attacker' && lunge && !reduce) {
+      setLunging(true)
+      animate(
+        scope.current,
+        { x: [0, lunge.x * 0.8, lunge.x * 0.8, 0], y: [0, lunge.y * 0.8 - 40, lunge.y * 0.8, 0] },
+        { duration: 1.4, times: [0, 0.4, 0.55, 1], ease: 'easeInOut' },
+      )
+      timers.push(setTimeout(() => setLunging(false), 1500))
+    }
+    if (fight.took > 0) timers.push(setTimeout(() => setReacting('hit'), 560), setTimeout(() => setReacting(null), 1200))
+    return () => timers.forEach(clearTimeout)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- replay only for a new duel
+  }, [fight])
 
   // Transient reaction animation whenever a new effect arrives.
   useEffect(() => {
@@ -50,7 +87,7 @@ export const CreatureSprite = memo(function CreatureSprite({ creature, effect, s
 
   // Local, non-networked wandering around the creature's home spot.
   useEffect(() => {
-    if (isAsleep || reduce) return
+    if (isAsleep || ko || reduce) return
     let timer: ReturnType<typeof setTimeout>
     const step = () => {
       setWander((w) => {
@@ -61,7 +98,7 @@ export const CreatureSprite = memo(function CreatureSprite({ creature, effect, s
     }
     timer = setTimeout(step, 800 + Math.random() * 4000)
     return () => clearTimeout(timer)
-  }, [isAsleep, reduce])
+  }, [isAsleep, ko, reduce])
 
   const rarity = RARITY_STYLE[creature.rarity]
   const shiny = creature.rarity === 'legendary' || creature.rarity === 'epic'
@@ -69,13 +106,14 @@ export const CreatureSprite = memo(function CreatureSprite({ creature, effect, s
   return (
     <div
       className="absolute -translate-x-1/2 -translate-y-full"
-      style={{ left: `${creature.position_x}%`, top: `${creature.position_y}%`, zIndex: selected ? 980 : Math.round(creature.position_y * 10) }}
+      style={{ left: `${creature.position_x}%`, top: `${creature.position_y}%`, zIndex: lunging ? 990 : selected ? 980 : Math.round(creature.position_y * 10) }}
     >
       <motion.div
         initial={spawn ? { y: -320, scale: 0.3, opacity: 0 } : { scale: 0.6, opacity: 0 }}
         animate={{ y: 0, scale: 1, opacity: 1 }}
         transition={spawn ? { type: 'spring', bounce: 0.5, duration: 1.4 } : { duration: 0.4, delay: Math.random() * 0.6 }}
       >
+        <div ref={scope}>
         <motion.div animate={{ x: wander.x, y: wander.y }} transition={{ duration: 2.6, ease: 'easeInOut' }}>
           <button
             type="button"
@@ -95,7 +133,7 @@ export const CreatureSprite = memo(function CreatureSprite({ creature, effect, s
             )}
             <motion.div
               className="relative"
-              style={{ transformOrigin: '50% 100%' }}
+              style={{ transformOrigin: '50% 100%', filter: ko ? 'grayscale(0.85)' : undefined }}
               animate={reduce ? undefined : reacting ? REACTION[reacting] : MOOD_LOOP[baseMood]}
             >
               <img
@@ -115,10 +153,14 @@ export const CreatureSprite = memo(function CreatureSprite({ creature, effect, s
             >
               {creature.name}
             </span>
+            {(hp < 100 || ko) && <HpBar hp={hp} />}
             {isAsleep && <Zzz />}
+            {ko && <Dizzy />}
             <AnimatePresence>{effect && <Burst key={effect.nonce} effect={effect} />}</AnimatePresence>
+            {fight && <FightFx key={fight.nonce} fight={fight} />}
           </button>
         </motion.div>
+        </div>
       </motion.div>
     </div>
   )
@@ -198,5 +240,65 @@ function SpawnRing() {
         )
       })}
     </>
+  )
+}
+
+function HpBar({ hp }: { hp: number }) {
+  const color = hp > 60 ? '#8FB07A' : hp > 30 ? '#F3C969' : '#F2A39C'
+  return (
+    <span className="mt-0.5 block h-2.5 w-16 overflow-hidden rounded-full border-2 border-coffee bg-white" aria-label={`${hp} HP`}>
+      <span className="block h-full transition-[width] duration-700" style={{ width: `${hp}%`, background: color }} />
+    </span>
+  )
+}
+
+function Dizzy() {
+  return (
+    <motion.span
+      aria-hidden
+      className="pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 text-2xl"
+      animate={{ rotate: 360 }}
+      transition={{ duration: 2, repeat: Infinity, ease: 'linear' }}
+    >
+      💫
+    </motion.span>
+  )
+}
+
+function FightFx({ fight }: { fight: Fight }) {
+  return (
+    <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0">
+      {fight.role === 'defender' && (
+        <motion.span
+          className="absolute left-1/2 top-6 -translate-x-1/2 text-5xl"
+          initial={{ scale: 0, opacity: 0 }}
+          animate={{ scale: [0, 1.6, 1.2], opacity: [0, 1, 0] }}
+          transition={{ duration: 0.7, delay: 0.5 }}
+        >
+          💥
+        </motion.span>
+      )}
+      {fight.took > 0 && (
+        <motion.span
+          className="absolute left-1/2 top-0 -translate-x-1/2 font-display text-3xl font-black text-[#c2453a]"
+          style={{ WebkitTextStroke: '1.5px #fff' }}
+          initial={{ y: 0, opacity: 0 }}
+          animate={{ y: -56, opacity: [0, 1, 1, 0] }}
+          transition={{ duration: 1.7, delay: 0.6, times: [0, 0.1, 0.7, 1] }}
+        >
+          -{fight.took}
+        </motion.span>
+      )}
+      {fight.ko && (
+        <motion.span
+          className="absolute -top-12 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border-2 border-coffee bg-gold px-3 font-display text-xl font-black shadow-sticker-sm"
+          initial={{ scale: 0, opacity: 0 }}
+          animate={{ scale: [0, 1.35, 1, 1], opacity: [0, 1, 1, 0] }}
+          transition={{ duration: 2.6, delay: 0.8, times: [0, 0.15, 0.3, 1] }}
+        >
+          KO!
+        </motion.span>
+      )}
+    </span>
   )
 }

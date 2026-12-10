@@ -3,7 +3,7 @@
 // A creature row is only inserted once every step succeeded.
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
-import { aiConfigured, embed, generateIdentity, generateImage, MOODS, ProviderError } from './ai.ts'
+import { aiConfigured, embed, generateIdentity, generateImage, MOODS, ProviderError } from '../_shared/ai.ts'
 import { cutout } from './cutout.ts'
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void }

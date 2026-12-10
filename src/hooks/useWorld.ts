@@ -1,7 +1,7 @@
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { PUPUSA_QUIPS, pick } from '../lib/copy'
-import { CREATURE_SELECT, supabase, type Creature, type Profile } from '../lib/supabase'
+import { CREATURE_SELECT, supabase, type Battle, type Creature, type Profile } from '../lib/supabase'
 
 export const MAX_CREATURES = 60
 
@@ -25,6 +25,8 @@ type InteractionPayload = { creatureId: string; kind: Interaction; by: Actor }
 export type PresenceUser = Actor & { status: 'exploring' | 'creating' | 'interacting' }
 export type Effect = { kind: Interaction; nonce: number; by: string }
 export type ActivityItem = { id: string; emoji: string; text: string }
+/** One side of a duel, as seen by a creature sprite. `took` is the damage this creature received. */
+export type Fight = { nonce: number; role: 'attacker' | 'defender'; opponentId: string; took: number; ko: boolean }
 
 const VERB: Record<Interaction, [string, string]> = {
   love: ['💗', 'sent love to'],
@@ -58,6 +60,8 @@ export function useWorld(profile: Profile) {
   const [activity, setActivity] = useState<ActivityItem[]>([])
   const [effects, setEffects] = useState<Record<string, Effect>>({})
   const [sleeping, setSleeping] = useState<Record<string, boolean>>({})
+  const [fights, setFights] = useState<Record<string, Fight>>({})
+  const seenBattles = useRef(new Set<string>())
   const [connected, setConnected] = useState(true)
   const [hostLine, setHostLine] = useState(() => pick(PUPUSA_QUIPS))
 
@@ -123,6 +127,28 @@ export function useWorld(profile: Profile) {
     [log],
   )
 
+  /** Plays a duel once, whether it arrives from our own RPC response or from Postgres Changes. */
+  const applyBattle = useCallback(
+    (b: Battle) => {
+      if (seenBattles.current.has(b.id)) return
+      seenBattles.current.add(b.id)
+      const nonce = performance.now() + Math.random()
+      const attackerLost = b.winner_id === b.defender_id
+      setFights((f) => ({
+        ...f,
+        [b.attacker_id]: { nonce, role: 'attacker', opponentId: b.defender_id, took: attackerLost ? b.damage : 0, ko: attackerLost && b.knocked_out },
+        [b.defender_id]: { nonce, role: 'defender', opponentId: b.attacker_id, took: attackerLost ? 0 : b.damage, ko: !attackerLost && b.knocked_out },
+      }))
+      const a = byId.current.get(b.attacker_id)
+      const d = byId.current.get(b.defender_id)
+      if (!a || !d) return
+      const loser = attackerLost ? a : d
+      log('⚔️', `${a.name} used ${b.move} on ${d.name}. ${loser.name} lost ${b.damage} HP`)
+      if (b.knocked_out) log('💫', `${loser.name} is knocked out!`)
+    },
+    [log],
+  )
+
   // Persistent state: initial load + Postgres Changes.
   useEffect(() => {
     load()
@@ -137,15 +163,17 @@ export function useWorld(profile: Profile) {
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'creatures' }, ({ new: row }) => {
         const c = row as Creature
         const before = byId.current.get(c.id)
-        setCreatures((list) =>
-          list.map((x) =>
-            x.id === c.id
-              ? { ...x, love_count: c.love_count, fire_count: c.fire_count, laugh_count: c.laugh_count, popularity: c.popularity }
-              : x,
-          ),
-        )
+        setCreatures((list) => list.map((x) => (x.id === c.id ? { ...x, ...c, creator: x.creator } : x)))
         if (before && c.popularity > before.popularity && c.popularity % 5 === 0) {
           log('🌟', `${before.name} is getting a lot of love: ${c.popularity} reactions`)
+        }
+      })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'battles' }, ({ new: row }) => applyBattle(row as Battle))
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'battles' }, ({ new: row }) => {
+        const b = row as Battle
+        if (b.narration && Date.now() - new Date(b.created_at).getTime() < 90_000) {
+          setHostLine(b.narration)
+          log('🎙️', b.narration)
         }
       })
       .subscribe((status) => {
@@ -158,7 +186,7 @@ export function useWorld(profile: Profile) {
     return () => {
       supabase.removeChannel(db)
     }
-  }, [load, addCreature, log])
+  }, [load, addCreature, applyBattle, log])
 
   // Ephemeral state: Presence + Broadcast on the authorized "world" channel.
   useEffect(() => {
@@ -222,5 +250,5 @@ export function useWorld(profile: Profile) {
     world.current?.track(me.current)
   }, [])
 
-  return { creatures, loaded, spawned, online, activity, effects, sleeping, connected, hostLine, setHostLine, addCreature, interact, setStatus }
+  return { creatures, loaded, spawned, online, activity, effects, sleeping, fights, connected, hostLine, setHostLine, addCreature, applyBattle, interact, setStatus }
 }

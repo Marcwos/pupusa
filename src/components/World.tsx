@@ -84,6 +84,9 @@ export function World({ profile, deepLinkId }: { profile: Profile; deepLinkId: s
   useEffect(() => setStatus(creating ? 'creating' : selected ? 'interacting' : 'exploring'), [creating, selected, setStatus])
 
   const live = selected ? (creatures.find((c) => c.id === selected.id) ?? selected) : null
+  const index = new Map(creatures.map((c) => [c.id, c]))
+  // ponytail: fighters come from the loaded page of creatures; query the user's own if older ones matter.
+  const mine = creatures.filter((c) => c.creator_id === profile.id)
   const asleep = (c: Creature) => w.sleeping[c.id] ?? c.mood === 'sleepy'
 
   return (
@@ -91,17 +94,23 @@ export function World({ profile, deepLinkId }: { profile: Profile; deepLinkId: s
       <div ref={scroller} className="no-scrollbar isolate absolute inset-0 overflow-auto overscroll-none">
         <div className="relative" style={{ width: size.w, height: size.h }}>
           <Scenery />
-          {creatures.map((c) => (
-            <CreatureSprite
-              key={c.id}
-              creature={c}
-              effect={w.effects[c.id]}
-              sleeping={w.sleeping[c.id]}
-              spawn={w.spawned[c.id]}
-              selected={selected?.id === c.id}
-              onSelect={open}
-            />
-          ))}
+          {creatures.map((c) => {
+            const fight = w.fights[c.id]
+            const foe = fight?.role === 'attacker' ? index.get(fight.opponentId) : undefined
+            return (
+              <CreatureSprite
+                key={c.id}
+                creature={c}
+                effect={w.effects[c.id]}
+                sleeping={w.sleeping[c.id]}
+                spawn={w.spawned[c.id]}
+                fight={fight}
+                lunge={foe && { x: ((foe.position_x - c.position_x) / 100) * size.w, y: ((foe.position_y - c.position_y) / 100) * size.h }}
+                selected={selected?.id === c.id}
+                onSelect={open}
+              />
+            )
+          })}
         </div>
       </div>
 
@@ -146,7 +155,7 @@ export function World({ profile, deepLinkId }: { profile: Profile; deepLinkId: s
           </Popover>
         )}
         {panel === 'ranking' && (
-          <Popover key="ranking" title="Most loved creatures" onClose={() => setPanel(null)}>
+          <Popover key="ranking" title="Rankings" onClose={() => setPanel(null)}>
             <Ranking onPick={(c) => { setPanel(null); addCreature(c, false); open(c) }} />
           </Popover>
         )}
@@ -173,6 +182,8 @@ export function World({ profile, deepLinkId }: { profile: Profile; deepLinkId: s
             creature={live}
             userId={profile.id}
             sleeping={asleep(live)}
+            fighters={mine}
+            onBattle={w.applyBattle}
             onClose={close}
             onInteract={(kind: Interaction) => interact(live.id, kind)}
             onOpen={(c) => { addCreature(c, false); open(c) }}
@@ -281,19 +292,37 @@ function Popover({ title, onClose, children }: { title: string; onClose: () => v
 }
 
 function Ranking({ onPick }: { onPick: (c: Creature) => void }) {
+  const [by, setBy] = useState<'popularity' | 'wins'>('popularity')
   const [top, setTop] = useState<Creature[] | null>(null)
   useEffect(() => {
+    setTop(null)
     supabase
       .from('creatures')
       .select(CREATURE_SELECT)
-      .order('popularity', { ascending: false })
+      .order(by, { ascending: false })
       .order('created_at', { ascending: true })
       .limit(10)
       .then(({ data }) => setTop((data as Creature[]) ?? []))
-  }, [])
-  if (!top) return <p className="text-sm font-bold opacity-60">Counting hearts…</p>
-  if (top.length === 0) return <p className="text-sm font-bold opacity-60">No creatures yet. Yours could be number one.</p>
+  }, [by])
+  const tabs = (
+    <div className="mb-3 grid grid-cols-2 gap-1 rounded-2xl border-2 border-coffee p-1">
+      {(['popularity', 'wins'] as const).map((t) => (
+        <button
+          key={t}
+          onClick={() => setBy(t)}
+          aria-pressed={by === t}
+          className={`rounded-xl py-1.5 text-sm font-extrabold ${by === t ? 'bg-coffee text-cream' : ''}`}
+        >
+          {t === 'popularity' ? 'Most loved' : 'Champions'}
+        </button>
+      ))}
+    </div>
+  )
+  if (!top) return <>{tabs}<p className="text-sm font-bold opacity-60">Counting…</p></>
+  if (top.length === 0) return <>{tabs}<p className="text-sm font-bold opacity-60">No creatures yet. Yours could be number one.</p></>
   return (
+    <>
+    {tabs}
     <ol className="space-y-1.5">
       {top.map((c, i) => (
         <li key={c.id}>
@@ -306,11 +335,12 @@ function Ranking({ onPick }: { onPick: (c: Creature) => void }) {
                 {RARITY_STYLE[c.rarity].label}, by {c.creator?.username ?? 'someone'}
               </span>
             </span>
-            <span className="font-extrabold tabular-nums">{c.popularity} 💗</span>
+            <span className="font-extrabold tabular-nums">{by === 'wins' ? `${c.wins} ⚔️` : `${c.popularity} 💗`}</span>
           </button>
         </li>
       ))}
     </ol>
+    </>
   )
 }
 

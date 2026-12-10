@@ -30,9 +30,31 @@ export type Creature = {
   fire_count: number
   laugh_count: number
   popularity: number
+  hp: number
+  ko_until: string | null
+  wins: number
+  losses: number
   created_at: string
   creator?: { username: string; avatar: string } | null
 }
+
+export type Battle = {
+  id: string
+  attacker_id: string
+  defender_id: string
+  attacker_user_id: string
+  winner_id: string
+  move: string
+  damage: number
+  knocked_out: boolean
+  narration: string | null
+  created_at: string
+}
+
+export const isKO = (c: Creature) => !!c.ko_until && new Date(c.ko_until).getTime() > Date.now()
+
+/** A knockout that already ended means the creature is back to full health. */
+export const currentHp = (c: Creature) => (c.ko_until && !isKO(c) ? 100 : c.hp)
 
 /** Columns the world needs; the creator's public profile is joined in. */
 export const CREATURE_SELECT = '*, creator:profiles(username, avatar)'

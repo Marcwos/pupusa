@@ -1,14 +1,17 @@
 import { motion } from 'motion/react'
 import { useEffect, useState } from 'react'
-import { Flame, Hand, Heart, Laugh, Link2, MessageCircle, Moon, Share2, Sun, X } from 'lucide-react'
+import { Flame, Hand, Heart, Laugh, Link2, MessageCircle, Moon, Share2, Sun, Swords, X } from 'lucide-react'
 import type { Interaction } from '../hooks/useWorld'
-import { CREATURE_SELECT, imageUrl, RARITY_STYLE, shareUrl, supabase, type Creature, type ReactionType } from '../lib/supabase'
+import { CREATURE_SELECT, currentHp, imageUrl, isKO, RARITY_STYLE, shareUrl, supabase, type Battle, type Creature, type ReactionType } from '../lib/supabase'
 import { Pupusa } from './Pupusa'
 
 type Props = {
   creature: Creature
   userId: string
   sleeping: boolean
+  /** The viewer's own creatures, their possible fighters. */
+  fighters: Creature[]
+  onBattle: (b: Battle) => void
   onClose: () => void
   onInteract: (kind: Interaction) => void
   onOpen: (c: Creature) => void
@@ -28,13 +31,38 @@ const ago = (iso: string) => {
   return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`
 }
 
-export function CreatureSheet({ creature, userId, sleeping, onClose, onInteract, onOpen }: Props) {
+export function CreatureSheet({ creature, userId, sleeping, fighters, onBattle, onClose, onInteract, onOpen }: Props) {
   const [mine, setMine] = useState<Set<ReactionType>>(new Set())
   const [counts, setCounts] = useState<Record<ReactionType, number> | null>(null)
   const [soulmates, setSoulmates] = useState<Creature[] | null>(null)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [fighterId, setFighterId] = useState<string | null>(null)
+  const [fighting, setFighting] = useState(false)
   const rarity = RARITY_STYLE[creature.rarity]
+  const ko = isKO(creature)
+  const hp = currentHp(creature)
+  const isMine = creature.creator_id === userId
+  const fighter = fighters.find((c) => c.id === fighterId) ?? fighters.find((c) => !isKO(c)) ?? fighters[0]
+
+  async function pet() {
+    setError(null)
+    const { error } = await supabase.rpc('pet_creature', { p_creature_id: creature.id })
+    if (error) return setError(error.message)
+    onInteract('pet')
+  }
+
+  async function attack() {
+    if (!fighter || fighting) return
+    setFighting(true)
+    setError(null)
+    const { data, error } = await supabase.rpc('start_battle', { p_attacker_id: fighter.id, p_defender_id: creature.id })
+    setFighting(false)
+    if (error) return setError(error.message)
+    onBattle(data as Battle)
+    // Narration is a bonus: it arrives later for everyone through Realtime.
+    supabase.functions.invoke('narrate-battle', { body: { battle_id: (data as Battle).id } })
+  }
 
   useEffect(() => {
     setCounts(null)
@@ -126,6 +154,24 @@ export function CreatureSheet({ creature, userId, sleeping, onClose, onInteract,
         </div>
       </div>
 
+      <div className="mt-4 flex items-center gap-3">
+        <div className="h-4 flex-1 overflow-hidden rounded-full border-2 border-coffee bg-white" aria-label={`${hp} of 100 HP`}>
+          <div
+            className="h-full transition-[width] duration-700"
+            style={{ width: `${hp}%`, background: hp > 60 ? '#8FB07A' : hp > 30 ? '#F3C969' : '#F2A39C' }}
+          />
+        </div>
+        <span className="shrink-0 text-sm font-extrabold tabular-nums">{ko ? 'KO 💫' : `${hp} HP`}</span>
+        <span className="shrink-0 text-sm font-bold opacity-70">
+          {creature.wins}W {creature.losses}L
+        </span>
+      </div>
+      {ko && (
+        <p className="mt-1 text-sm font-bold opacity-75">
+          Seeing stars until {new Date(creature.ko_until!).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Every pet helps it recover sooner.
+        </p>
+      )}
+
       {creature.pupusa_says && (
         <div className="mt-4 flex items-start gap-2">
           <Pupusa size={40} />
@@ -153,8 +199,8 @@ export function CreatureSheet({ creature, userId, sleeping, onClose, onInteract,
         })}
       </div>
       <div className="mt-2 grid grid-cols-2 gap-2">
-        <button onClick={() => onInteract('pet')} className="press flex items-center justify-center gap-1.5 rounded-2xl border-3 border-coffee bg-leaf px-3 py-2.5 font-extrabold shadow-sticker-sm">
-          <Hand size={18} strokeWidth={2.75} /> Pet
+        <button onClick={pet} className="press flex items-center justify-center gap-1.5 rounded-2xl border-3 border-coffee bg-leaf px-3 py-2.5 font-extrabold shadow-sticker-sm">
+          <Hand size={18} strokeWidth={2.75} /> Pet <span className="text-xs opacity-70">+HP</span>
         </button>
         {sleeping ? (
           <button onClick={() => onInteract('wakeup')} className="press flex items-center justify-center gap-1.5 rounded-2xl border-3 border-coffee bg-gold px-3 py-2.5 font-extrabold shadow-sticker-sm">
@@ -167,6 +213,49 @@ export function CreatureSheet({ creature, userId, sleeping, onClose, onInteract,
         )}
       </div>
       {error && <p className="mt-2 text-sm font-bold text-[#a1463c]">{error}</p>}
+
+      {!isMine && (
+        <section className="mt-4 rounded-2xl border-3 border-coffee bg-[#fbe3d9] p-3">
+          <h3 className="flex items-center gap-1.5 font-display text-lg font-black">
+            <Swords size={18} strokeWidth={2.75} /> Chaos Duel
+          </h3>
+          {fighters.length === 0 ? (
+            <p className="text-sm font-bold opacity-75">Create a creature to enter the arena.</p>
+          ) : (
+            <>
+              <p className="text-sm font-bold opacity-75">Pick your fighter. Rarity helps, luck decides.</p>
+              <div className="no-scrollbar mt-2 flex gap-2 overflow-x-auto pb-1">
+                {fighters.map((m) => {
+                  const down = isKO(m)
+                  return (
+                    <button
+                      key={m.id}
+                      onClick={() => setFighterId(m.id)}
+                      aria-pressed={fighter?.id === m.id}
+                      className={`flex shrink-0 items-center gap-1.5 rounded-xl border-2 py-1 pl-1 pr-2 text-left ${
+                        fighter?.id === m.id ? 'border-coffee bg-white shadow-sticker-sm' : 'border-coffee/25 bg-white/60'
+                      } ${down ? 'opacity-50' : ''}`}
+                    >
+                      <img src={imageUrl(m.image_path)} alt="" className="h-9 w-9 object-contain" />
+                      <span>
+                        <span className="block max-w-24 truncate text-sm font-extrabold leading-tight">{m.name}</span>
+                        <span className="block text-xs font-bold opacity-65">{down ? 'KO 💫' : `${currentHp(m)} HP`}</span>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+              <button
+                onClick={attack}
+                disabled={!fighter || fighting || ko || isKO(fighter)}
+                className="press mt-2 flex w-full items-center justify-center gap-2 rounded-2xl border-3 border-coffee bg-coffee px-3 py-2.5 font-display font-bold text-cream shadow-sticker-sm disabled:opacity-50"
+              >
+                <Swords size={18} /> {ko ? `${creature.name} is knocked out` : fighting ? 'Charging…' : `Attack with ${fighter?.name}`}
+              </button>
+            </>
+          )}
+        </section>
+      )}
 
       <p className="mt-4 leading-relaxed">{creature.description}</p>
       <dl className="mt-4 space-y-2.5 text-sm">
