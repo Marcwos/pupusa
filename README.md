@@ -23,9 +23,11 @@ Supabase
 │   └── Broadcast         pet / sleep / wake up / reaction animations (private "world" channel)
 └── Edge Function generate-creature
         auth → validate → limits → identity (structured JSON + safety verdict)
-        → image (transparent WebP) → Storage → insert → embedding (background)
+        → image on white → flood-fill cutout to transparent PNG → Storage → insert
+        → embedding (background)
         ▼
-    Vercel AI Gateway (OpenAI-compatible): gpt-4.1-mini, gpt-image-2, text-embedding-3-small
+    OpenAI API (OPENAI_API_KEY) or Vercel AI Gateway (AI_GATEWAY_API_KEY):
+    gpt-4.1 (text), gpt-image-2 medium (image), text-embedding-3-small (Soulmates)
 ```
 
 A creature row is inserted only after its image is stored, so failed generations never show up half-built; an uploaded image is removed if the insert fails. Embeddings run after the response, so Soulmates can never block publishing.
@@ -45,7 +47,8 @@ supabase link --project-ref <ref>
 supabase db push                 # supabase/migrations
 supabase config push             # enables anonymous sign-ins (supabase/config.jsonc)
 supabase functions deploy generate-creature --no-verify-jwt   # the function verifies the JWT itself
-supabase secrets set AI_GATEWAY_API_KEY=<key>                 # or OPENAI_API_KEY=<key>
+supabase secrets set OPENAI_API_KEY=<key>                     # or AI_GATEWAY_API_KEY=<key>
+supabase secrets set AI_TEXT_MODEL=gpt-4.1 AI_IMAGE_MODEL=gpt-image-2 AI_IMAGE_QUALITY=medium
 ```
 
 Frontend env vars on Vercel: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.

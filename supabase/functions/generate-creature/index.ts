@@ -4,6 +4,7 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { aiConfigured, embed, generateIdentity, generateImage, MOODS, ProviderError } from './ai.ts'
+import { cutout } from './cutout.ts'
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void }
 
@@ -96,7 +97,12 @@ Deno.serve(async (req) => {
       return json({ error: 'Pupusa sniffed that idea and said no. Keep the chaos adorable.' }, 422)
     }
 
-    const image = await generateImage(clip(identity.visual_description, 900), vibe)
+    let image = await generateImage(clip(identity.visual_description, 900), vibe)
+    try {
+      image = await cutout(image)
+    } catch (err) {
+      console.error('cutout failed, publishing the original image', err)
+    }
     const format = sniffImage(image)
     if (!format || image.byteLength > MAX_IMAGE_BYTES) throw new Error(`Invalid image (${image.byteLength} bytes)`)
 

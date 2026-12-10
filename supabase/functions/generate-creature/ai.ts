@@ -70,6 +70,7 @@ const IDENTITY_SCHEMA = {
 
 const SYSTEM = `You design creatures for Pupusa, a cozy shared virtual world hosted by Pupusa, an adorable, curious, mischievous and slightly sarcastic pug.
 Turn the player's idea into one original creature. Keep it family-friendly and playful. Never use real people or trademarked characters; make an original take instead.
+Stay faithful to every element of the idea (animal, role, outfit, setting); add charm and details, never replace what the player asked for. The visual_description must make those elements clearly visible.
 The rarity tells you how spectacular the creature should feel (common = humble and charming, legendary = mythical and awe-inspiring).
 Write name, species, description, personality, ability, habitat, tags and pupusa_says in the same language as the idea. visual_description is always in English.`
 
@@ -90,13 +91,15 @@ export async function generateIdentity(prompt: string, vibe: string | null, rari
   return JSON.parse(res.choices[0].message.content) as Identity
 }
 
+// Current OpenAI image models reject transparent backgrounds, so the creature
+// is painted on pure white and cut out afterwards (see cutout.ts).
 const STYLE = `A single cute creature character sticker for a cozy casual game.
-Full body, centered, three-quarter view, chunky rounded proportions, big expressive eyes, soft cel shading, clean dark brown outlines, warm pastel colors.
-Isolated on a fully transparent background. No text, no frame, no ground, no cast shadow, no scenery.`
+Full body, centered with generous margin, three-quarter view, chunky rounded proportions, big expressive eyes, soft cel shading, clean dark brown outlines, warm pastel colors.
+Plain solid pure white background (#FFFFFF) filling the whole image. No text, no frame, no ground, no cast shadow, no scenery.`
 
 export async function generateImage(visualDescription: string, vibe: string | null): Promise<Uint8Array> {
   const prompt = `${STYLE}\nVibe: ${vibe ?? 'adorable'}.\nCreature: ${visualDescription}`
-  const openaiOptions = { quality: IMAGE_QUALITY, background: 'transparent', output_format: 'webp', output_compression: 80 }
+  const openaiOptions = { quality: IMAGE_QUALITY }
   const body = VIA_GATEWAY
     ? { model: IMAGE_MODEL, prompt, n: 1, size: '1024x1024', providerOptions: { openai: openaiOptions } }
     : { model: IMAGE_MODEL, prompt, n: 1, size: '1024x1024', ...openaiOptions }
