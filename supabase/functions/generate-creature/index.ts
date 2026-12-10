@@ -87,7 +87,7 @@ Deno.serve(async (req) => {
 
   await setStatus('processing')
   const creatureId = crypto.randomUUID()
-  let uploadedPath: string | null = null
+  const uploaded: string[] = []
 
   try {
     const rarity = rollRarity()
@@ -98,8 +98,11 @@ Deno.serve(async (req) => {
     }
 
     let image = await generateImage(clip(identity.visual_description, 900), vibe)
+    let thumb: Uint8Array | null = null
     try {
-      image = await cutout(image)
+      const cut = await cutout(image)
+      image = cut.full
+      thumb = cut.thumb
     } catch (err) {
       console.error('cutout failed, publishing the original image', err)
     }
@@ -111,7 +114,20 @@ Deno.serve(async (req) => {
       .from('creatures')
       .upload(path, image, { contentType: format.contentType, cacheControl: '31536000', upsert: false })
     if (uploadError) throw uploadError
-    uploadedPath = path
+    uploaded.push(path)
+
+    let thumbPath: string | null = null
+    if (thumb) {
+      const candidate = `thumbs/${creatureId}.png`
+      const { error: thumbError } = await admin.storage
+        .from('creatures')
+        .upload(candidate, thumb, { contentType: 'image/png', cacheControl: '31536000', upsert: false })
+      if (thumbError) console.error('thumbnail upload', thumbError)
+      else {
+        thumbPath = candidate
+        uploaded.push(candidate)
+      }
+    }
 
     const tags = (Array.isArray(identity.tags) ? identity.tags : [])
       .map((t) => clip(t, 24).toLowerCase())
@@ -127,6 +143,7 @@ Deno.serve(async (req) => {
         vibe,
         rarity,
         image_path: path,
+        thumb_path: thumbPath,
         name: clip(identity.name, 60) || 'Mystery Critter',
         species: clip(identity.species, 80) || 'Unknown species',
         description: clip(identity.description, 400),
@@ -156,7 +173,7 @@ Deno.serve(async (req) => {
     return json({ creature })
   } catch (err) {
     console.error('generation failed', err)
-    if (uploadedPath) await admin.storage.from('creatures').remove([uploadedPath])
+    if (uploaded.length) await admin.storage.from('creatures').remove(uploaded)
     await setStatus('failed', { error_message: clip(err instanceof Error ? err.message : err, 500) })
     const refused = err instanceof ProviderError && /moderation|safety|content_policy|blocked/i.test(err.message)
     return json(

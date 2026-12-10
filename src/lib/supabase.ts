@@ -23,6 +23,7 @@ export type Creature = {
   rarity: Rarity
   pupusa_says: string | null
   image_path: string
+  thumb_path: string | null
   tags: string[]
   position_x: number
   position_y: number
@@ -62,6 +63,9 @@ export const currentHp = (c: Creature) => (c.ko_until && !isKO(c) ? 100 : c.hp)
 export const CREATURE_SELECT = '*, creator:profiles(username, avatar)'
 
 export const imageUrl = (path: string) => supabase.storage.from('creatures').getPublicUrl(path).data.publicUrl
+
+/** Light image for lists and the world; the full image is for the creature card. */
+export const thumbUrl = (c: Pick<Creature, 'image_path' | 'thumb_path'>) => imageUrl(c.thumb_path ?? c.image_path)
 
 export const RARITY_STYLE: Record<Rarity, { label: string; bg: string }> = {
   common: { label: 'Common', bg: '#B8CCA4' },

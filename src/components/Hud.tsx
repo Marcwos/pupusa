@@ -4,7 +4,7 @@ import { Activity, ChevronDown, Compass, Home, LocateFixed, Map as MapIcon, Minu
 import type { useCamera } from '../hooks/useCamera'
 import { CHEERS, type ActiveDuel, type ActivityItem, type PresenceUser } from '../hooks/useWorld'
 import { levelFor } from '../lib/progression'
-import { CREATURE_SELECT, imageUrl, RARITY_STYLE, supabase, type Creature, type Profile } from '../lib/supabase'
+import { CREATURE_SELECT, RARITY_STYLE, supabase, thumbUrl, type Creature, type Profile } from '../lib/supabase'
 import { POND, RIVER, shoreX, WORLD_H, WORLD_W, ZONES, type Zone } from '../lib/world'
 import { PHASE_EMOJI, PHASE_LABEL, type Phase } from './DayCycle'
 import { Pupusa } from './Pupusa'
@@ -221,7 +221,7 @@ export function Ranking({ onPick }: { onPick: (c: Creature) => void }) {
             <li key={c.id}>
               <button onClick={() => onPick(c)} className="flex w-full items-center gap-3 rounded-2xl p-1.5 text-left hover:bg-beige/30">
                 <span className="w-6 text-center font-display text-lg font-black">{i + 1}</span>
-                <img src={imageUrl(c.image_path)} alt="" className="h-11 w-11 object-contain" />
+                <img src={thumbUrl(c)} alt="" className="h-11 w-11 object-contain" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-display font-bold leading-tight">{c.name}</span>
                   <span className="block text-xs font-bold opacity-60">
@@ -402,7 +402,7 @@ export function DuelBanner({ duel, onWatch, onCheer }: { duel: ActiveDuel; onWat
   const loser = winner === attacker ? defender : attacker
   const side = (c: Creature, align: string) => (
     <div className={`flex min-w-0 flex-1 items-center gap-2 ${align}`}>
-      <img src={imageUrl(c.image_path)} alt="" className={`h-12 w-12 shrink-0 object-contain ${result && c === loser ? 'grayscale' : ''}`} />
+      <img src={thumbUrl(c)} alt="" className={`h-12 w-12 shrink-0 object-contain ${result && c === loser ? 'grayscale' : ''}`} />
       <span className="min-w-0">
         <span className="block truncate font-display text-sm font-black leading-tight">{c.name}</span>
         <span className="block text-[11px] font-bold opacity-65">{RARITY_STYLE[c.rarity].label}</span>

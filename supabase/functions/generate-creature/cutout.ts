@@ -6,9 +6,9 @@ const WHITE = 232 // channel value above which a pixel counts as background
 /**
  * Removes the white background connected to the image border (flood fill),
  * so white details inside the creature (eyes, fur highlights) survive.
- * Returns a 512x512 PNG with transparency.
+ * Returns a 512x512 PNG with transparency and a 224x224 thumbnail for the world view.
  */
-export async function cutout(bytes: Uint8Array): Promise<Uint8Array> {
+export async function cutout(bytes: Uint8Array): Promise<{ full: Uint8Array; thumb: Uint8Array }> {
   const decoded = await Image.decode(bytes)
   if (!(decoded instanceof Image)) throw new Error('Unexpected animated image')
   const img = decoded.resize(SIZE, SIZE)
@@ -42,5 +42,7 @@ export async function cutout(bytes: Uint8Array): Promise<Uint8Array> {
     if (p >= w) visit(p - w)
     if (p < w * (h - 1)) visit(p + w)
   }
-  return img.encode(1)
+  const full = await img.encode(1)
+  const thumb = await img.resize(224, 224).encode(3)
+  return { full, thumb }
 }

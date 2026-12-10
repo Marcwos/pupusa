@@ -1,7 +1,7 @@
 import { AnimatePresence, motion, useAnimate, useReducedMotion, type TargetAndTransition } from 'motion/react'
 import { memo, useEffect, useState } from 'react'
 import type { Effect, Fight, Interaction } from '../hooks/useWorld'
-import { currentHp, imageUrl, isKO, RARITY_STYLE, type Creature } from '../lib/supabase'
+import { currentHp, imageUrl, isKO, RARITY_STYLE, thumbUrl, type Creature } from '../lib/supabase'
 import { isBlocked } from '../lib/world'
 
 const LOOP = { repeat: Infinity, ease: 'easeInOut' } as const
@@ -175,10 +175,14 @@ export const CreatureSprite = memo(function CreatureSprite({ creature, home, eff
                   animate={pose}
                 >
                   <img
-                    src={imageUrl(creature.image_path)}
+                    src={thumbUrl(creature)}
+                    onError={(e) => {
+                      const full = imageUrl(creature.image_path)
+                      if (e.currentTarget.src !== full) e.currentTarget.src = full
+                    }}
                     alt=""
                     draggable={false}
-                    loading="lazy"
+                    decoding="async"
                     className={`creature-cutout h-[120px] w-[120px] select-none object-contain ${wander.flip ? '-scale-x-100' : ''}`}
                   />
                 </motion.div>

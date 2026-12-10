@@ -2,7 +2,7 @@ import { motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { BookOpen, Compass, Lock, PawPrint, Swords, X } from 'lucide-react'
 import { ACHIEVEMENTS, creatureLevel, levelFor } from '../lib/progression'
-import { CREATURE_SELECT, currentHp, imageUrl, isKO, RARITY_STYLE, supabase, type Creature, type Profile, type Rarity } from '../lib/supabase'
+import { CREATURE_SELECT, currentHp, isKO, RARITY_STYLE, supabase, type Creature, type Profile, type Rarity, thumbUrl } from '../lib/supabase'
 import { Pupusa } from './Pupusa'
 
 type Props = {
@@ -303,7 +303,7 @@ function Tile({ creature: c, showCreator, onOpen }: { creature: Creature; showCr
     >
       <span className="grid aspect-square w-full place-items-center rounded-xl" style={{ background: rarity.bg }}>
         <img
-          src={imageUrl(c.image_path)}
+          src={thumbUrl(c)}
           alt=""
           loading="lazy"
           className={`creature-cutout h-[85%] w-[85%] object-contain ${ko ? 'opacity-60 grayscale' : ''}`}

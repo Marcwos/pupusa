@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { Flame, Hand, Heart, Laugh, Link2, LocateFixed, MessageCircle, MessageSquareQuote, Moon, Search, Share2, Sun, Swords, X } from 'lucide-react'
 import type { Interaction } from '../hooks/useWorld'
 import { creatureLevel } from '../lib/progression'
-import { CREATURE_SELECT, currentHp, imageUrl, isKO, RARITY_STYLE, shareUrl, supabase, type Battle, type Creature, type ReactionType } from '../lib/supabase'
+import { CREATURE_SELECT, currentHp, imageUrl, isKO, RARITY_STYLE, shareUrl, supabase, thumbUrl, type Battle, type Creature, type ReactionType } from '../lib/supabase'
 import { Pupusa } from './Pupusa'
 import type { ToastInput } from './Toasts'
 
@@ -232,7 +232,7 @@ export function CreatureSheet(props: Props) {
         <motion.div key={line ?? 'pupusa'} className="mt-3 flex items-start gap-2" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
           {line ? (
             <>
-              <img src={imageUrl(creature.image_path)} alt="" className="h-10 w-10 shrink-0 object-contain" />
+              <img src={thumbUrl(creature)} alt="" className="h-10 w-10 shrink-0 object-contain" />
               <p className="rounded-2xl rounded-tl-none border-2 border-coffee bg-white px-3 py-2 text-sm font-bold">“{line}”</p>
             </>
           ) : creature.pupusa_says ? (
@@ -300,7 +300,7 @@ export function CreatureSheet(props: Props) {
                         fighter?.id === m.id ? 'border-coffee bg-white shadow-sticker-sm' : 'border-coffee/25 bg-white/60'
                       } ${down ? 'opacity-50' : ''}`}
                     >
-                      <img src={imageUrl(m.image_path)} alt="" className="h-9 w-9 object-contain" />
+                      <img src={thumbUrl(m)} alt="" className="h-9 w-9 object-contain" />
                       <span>
                         <span className="block max-w-24 truncate text-sm font-extrabold leading-tight">{m.name}</span>
                         <span className="block text-xs font-bold opacity-65">{down ? 'KO 💫' : `${currentHp(m)} HP`}</span>
@@ -353,7 +353,7 @@ export function CreatureSheet(props: Props) {
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ delay: i * 0.15 }}
               >
-                <img src={imageUrl(s.image_path)} alt="" className="h-12 w-12 shrink-0 object-contain" />
+                <img src={thumbUrl(s)} alt="" className="h-12 w-12 shrink-0 object-contain" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-display font-bold leading-tight">{s.name}</span>
                   <span className="block truncate text-xs font-bold opacity-65">{affinity(creature, s)}</span>
