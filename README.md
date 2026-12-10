@@ -56,17 +56,32 @@ Frontend env vars on Vercel: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.
 
 ## Implemented
 
-- Anonymous onboarding with nickname and avatar
-- AI creatures: name, species, description, personality, mood, ability, habitat, tags, rarity (weighted roll), Pupusa's comment, transparent sticker image
-- Shared meadow with idle loops by mood, wandering, spawn animation, sleeping state
-- Presence (online list and status), Broadcast interactions with payload validation, Postgres Changes sync with dedupe and resync after reconnect
-- Persistent reactions (love, fire, laugh) with atomic counts; ephemeral pet, sleep and wake up
-- Creature sheet, share link (`/c/:id`, native share, WhatsApp), ranking, activity feed, Soulmates (pgvector)
-- Chaos Duels: challenge someone else's creature with one of yours; `start_battle()` decides the winner in SQL (rarity + dice), applies HP and 10-minute knockouts atomically, and Realtime plays the same duel for everyone; `narrate-battle` has Pupusa comment on it; petting (`pet_creature()`) heals or shortens a knockout; Champions ranking by wins
-- Limits: 1 generation at a time, 6 per user per hour, 300 per hour globally; prompt length checks; AI safety verdict
+**World (Born in Manta)**
+- One 2400×1600 world with six zones: Pupusa Plaza (statue of Pupusa, where creatures arrive), The Duel Grounds, Murciélago Bay, Pacoche Forest, Sunset Point and Discovery Garden, plus a river with a wooden bridge
+- Hand-drawn SVG scenery in layers (terrain, depth-sorted props, ambient life) with a day cycle (morning, afternoon, sunset, night with lanterns and fireflies)
+- Camera: drag with inertia, wheel and pinch zoom, keyboard, smooth fly-to, places menu, "find my creatures", minimap
+- Creatures stroll around a stable home that avoids water and tall props, chat in their own voice, greet neighbours, and new ones appear at the plaza and walk home
+
+**Creatures and social play**
+- AI creatures with identity, rarity roll, Pupusa's comment and 3 catchphrases (`creature-voice` backfills older creatures once and caches them)
+- Collectible creature card: level, HP, reactions, pet (heals), talk, locate, share, sleep and wake
+- Chaos Duels at The Duel Grounds: both creatures walk to the arena, the winner is decided in SQL, a VS banner shows move, result and Pupusa's narration, and spectators cheer via Broadcast
+- Soulmates with pgvector, with affinity explained from shared tags
+- Presence panel with what each explorer is doing, activity feed (grouped, timestamped, navigable), toasts for discoveries, level-ups and achievements
+
+**Progression**
+- Explorer XP and 5 levels (New Explorer to Pupusa Guardian), granted only by SQL: creating (+25), discovering a creature (+5, once each), duels (+15, first 10 per hour), achievements
+- 8 achievements, Explorer Passport with stats, My creatures and the Journal of discovered creatures with rarity filter and sorting
+- Cosmetic creature levels (no duel advantage)
+
+**Supabase**
+- Auth (anonymous), Postgres + RLS, Storage, Realtime (Presence, Broadcast, Postgres Changes on creatures, battles, profiles and achievements), Edge Functions (`generate-creature`, `narrate-battle`, `creature-voice`), pgvector, triggers and RPCs (`toggle_reaction`, `start_battle`, `pet_creature`, `discover_creature`, `visit_zone`, `mark_soulmate`)
+- Limits: 1 generation at a time, 6 per user per hour, 300 per hour globally; duel and pet cooldowns; prompt length checks; AI safety verdict
 
 ## Pending
 
+- Duel invitations with accept or reject (duels are instant today, so they also work when the other owner is offline)
+- Favorites, community events, sound effects
 - Upgrading an anonymous guest to a permanent account
 - Per-creature link previews (Open Graph images) for WhatsApp
 - Supabase Queues for async generation, Cron for a daily featured creature

@@ -1,0 +1,161 @@
+/* World scenery: props anchored at their base point, plus a few ambient loops. */
+.pp-prop,
+.pp-amb {
+  position: absolute;
+  pointer-events: none;
+  line-height: 0;
+}
+.pp-prop > svg,
+.pp-amb svg {
+  display: block;
+  overflow: visible;
+}
+
+/* Orbit: element sits at the loop center, rotates, and is pushed out by --r. Draw riders facing +y. */
+.pp-orbit {
+  animation: pp-orbit var(--t, 30s) linear infinite;
+}
+.pp-orbit-rev {
+  animation: pp-orbit-rev var(--t, 30s) linear infinite;
+}
+@keyframes pp-orbit {
+  from {
+    transform: rotate(0deg) translateX(var(--r, 100px));
+  }
+  to {
+    transform: rotate(360deg) translateX(var(--r, 100px));
+  }
+}
+@keyframes pp-orbit-rev {
+  from {
+    transform: rotate(360deg) translateX(var(--r, 100px)) scaleY(-1);
+  }
+  to {
+    transform: rotate(0deg) translateX(var(--r, 100px)) scaleY(-1);
+  }
+}
+
+.pp-flap {
+  animation: pp-flap 0.9s ease-in-out infinite;
+  transform-origin: 50% 60%;
+}
+@keyframes pp-flap {
+  0%,
+  100% {
+    transform: scaleX(1);
+  }
+  50% {
+    transform: scaleX(0.72);
+  }
+}
+
+.pp-wings {
+  animation: pp-wings 0.35s ease-in-out infinite;
+  transform-origin: 50% 50%;
+  transform-box: fill-box;
+}
+@keyframes pp-wings {
+  0%,
+  100% {
+    transform: scaleX(1);
+  }
+  50% {
+    transform: scaleX(0.35);
+  }
+}
+
+.pp-wander {
+  animation: pp-wander var(--t, 14s) ease-in-out infinite;
+}
+@keyframes pp-wander {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  20% {
+    transform: translate(38px, -26px);
+  }
+  40% {
+    transform: translate(70px, 8px);
+  }
+  60% {
+    transform: translate(34px, 40px);
+  }
+  80% {
+    transform: translate(-18px, 18px);
+  }
+}
+
+.pp-bob {
+  animation: pp-bob 4.5s ease-in-out infinite;
+  transform-origin: 50% 80%;
+}
+@keyframes pp-bob {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-2.5deg);
+  }
+  50% {
+    transform: translateY(4px) rotate(2.5deg);
+  }
+}
+
+.pp-foam {
+  animation: pp-foam 6s ease-in-out infinite;
+}
+@keyframes pp-foam {
+  0%,
+  100% {
+    transform: translateX(0);
+    opacity: 0.95;
+  }
+  50% {
+    transform: translateX(-9px);
+    opacity: 0.35;
+  }
+}
+
+.pp-twinkle {
+  animation: pp-twinkle 3.2s ease-in-out infinite;
+}
+@keyframes pp-twinkle {
+  0%,
+  100% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+}
+
+.pp-flag {
+  animation: pp-flag 2.6s ease-in-out infinite;
+  transform-origin: 0 50%;
+  transform-box: fill-box;
+}
+@keyframes pp-flag {
+  0%,
+  100% {
+    transform: skewY(0deg) scaleX(1);
+  }
+  50% {
+    transform: skewY(5deg) scaleX(0.9);
+  }
+}
+
+.pp-tail {
+  animation: pp-tail 3s ease-in-out infinite;
+  transform-origin: 0 0;
+  transform-box: fill-box;
+}
+@keyframes pp-tail {
+  0%,
+  100% {
+    transform: rotate(-6deg);
+  }
+  50% {
+    transform: rotate(8deg);
+  }
+}

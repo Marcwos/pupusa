@@ -34,6 +34,8 @@ export type Creature = {
   ko_until: string | null
   wins: number
   losses: number
+  xp: number
+  catchphrases: string[]
   created_at: string
   creator?: { username: string; avatar: string } | null
 }

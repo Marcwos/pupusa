@@ -2,8 +2,11 @@ import { AnimatePresence, motion, useAnimate, useReducedMotion, type TargetAndTr
 import { memo, useEffect, useState } from 'react'
 import type { Effect, Fight, Interaction } from '../hooks/useWorld'
 import { currentHp, imageUrl, isKO, RARITY_STYLE, type Creature } from '../lib/supabase'
+import { isBlocked } from '../lib/world'
 
 const LOOP = { repeat: Infinity, ease: 'easeInOut' } as const
+/** Total length of the duel choreography, in seconds. Keep FightFx delays in sync. */
+export const DUEL_SECONDS = 5.6
 
 const MOOD_LOOP: Record<string, TargetAndTransition> = {
   idle: { scaleY: [1, 1.045, 1], scaleX: [1, 0.98, 1], y: 0, rotate: 0, transition: { duration: 3, ...LOOP } },
@@ -14,10 +17,11 @@ const MOOD_LOOP: Record<string, TargetAndTransition> = {
   ko: { rotate: -78, y: 22, x: 0, scaleX: 1, scaleY: 1, transition: { type: 'spring', bounce: 0.5, duration: 0.8 } },
 }
 
-type Reaction = Interaction | 'hit'
+type Reaction = Interaction | 'hit' | 'win'
 
 const REACTION: Record<Reaction, TargetAndTransition> = {
   hit: { x: [0, -12, 12, -9, 9, 0], rotate: [0, -10, 8, -4, 0], scale: [1, 0.9, 1], transition: { duration: 0.55 } },
+  win: { y: [0, -34, 0, -22, 0, -10, 0], rotate: [0, -6, 6, -4, 0, 0, 0], transition: { duration: 1.3 } },
   love: { y: [0, -48, 0, -14, 0], scale: [1, 1.14, 1, 1.04, 1], rotate: 0, transition: { duration: 0.9 } },
   fire: { x: [0, -7, 7, -7, 7, 0], scale: [1, 1.14, 1.14, 1.14, 1.14, 1], transition: { duration: 0.65 } },
   laugh: { rotate: [0, -12, 12, -12, 12, -6, 0], transition: { duration: 0.8 } },
@@ -28,19 +32,24 @@ const REACTION: Record<Reaction, TargetAndTransition> = {
 
 const PARTICLE: Record<Interaction, string> = { love: '💗', fire: '🔥', laugh: '😂', pet: '✨', wakeup: '❗', sleep: '💤' }
 
+export type DuelMove = Fight & { dx: number; dy: number; lunge: number }
+
 type Props = {
   creature: Creature
+  home: { x: number; y: number }
   effect?: Effect
   sleeping?: boolean
-  spawn?: boolean
-  fight?: Fight
-  /** Offset in pixels from this creature to its opponent, for the attacker's lunge. */
-  lunge?: { x: number; y: number }
+  /** Offset from home to the plaza: new creatures appear there and walk home. */
+  spawnFrom?: { dx: number; dy: number }
+  /** Offset from home to this creature's spot in the arena, plus the lunge toward its rival. */
+  duel?: DuelMove
+  bubble?: { text: string; nonce: number }
   selected: boolean
+  mine: boolean
   onSelect: (c: Creature) => void
 }
 
-export const CreatureSprite = memo(function CreatureSprite({ creature, effect, sleeping, spawn, fight, lunge, selected, onSelect }: Props) {
+export const CreatureSprite = memo(function CreatureSprite({ creature, home, effect, sleeping, spawnFrom, duel, bubble, selected, mine, onSelect }: Props) {
   const reduce = useReducedMotion()
   const ko = isKO(creature)
   const hp = currentHp(creature)
@@ -48,9 +57,16 @@ export const CreatureSprite = memo(function CreatureSprite({ creature, effect, s
   const baseMood = ko ? 'ko' : isAsleep ? 'sleepy' : creature.mood === 'sleepy' ? 'happy' : creature.mood
   const [reacting, setReacting] = useState<Reaction | null>(null)
   const [wander, setWander] = useState({ x: 0, y: 0, flip: false })
-  const [lunging, setLunging] = useState(false)
+  const [dueling, setDueling] = useState(false)
   const [scope, animate] = useAnimate()
   const [, revive] = useState(0)
+
+  useEffect(() => {
+    if (!effect) return
+    setReacting(effect.kind)
+    const t = setTimeout(() => setReacting(null), 1100)
+    return () => clearTimeout(t)
+  }, [effect])
 
   // Re-render when a knockout ends so the creature gets back up.
   useEffect(() => {
@@ -59,114 +75,223 @@ export const CreatureSprite = memo(function CreatureSprite({ creature, effect, s
     return () => clearTimeout(t)
   }, [ko, creature.ko_until])
 
-  // Duel choreography: the attacker dashes to its opponent; whoever lost gets hit.
+  // Duel choreography: walk to the arena, face off, lunge, react, walk home.
   useEffect(() => {
-    if (!fight) return
+    if (!duel) return
     const timers: ReturnType<typeof setTimeout>[] = []
-    if (fight.role === 'attacker' && lunge && !reduce) {
-      setLunging(true)
-      animate(
-        scope.current,
-        { x: [0, lunge.x * 0.8, lunge.x * 0.8, 0], y: [0, lunge.y * 0.8 - 40, lunge.y * 0.8, 0] },
-        { duration: 1.4, times: [0, 0.4, 0.55, 1], ease: 'easeInOut' },
-      )
-      timers.push(setTimeout(() => setLunging(false), 1500))
+    const at = (s: number, fn: () => void) => timers.push(setTimeout(fn, s * 1000))
+    setDueling(true)
+    setWander({ x: 0, y: 0, flip: duel.role === 'defender' })
+    if (!reduce) {
+      const { dx, dy, lunge } = duel
+      const path =
+        duel.role === 'attacker'
+          ? { x: [0, dx, dx, dx + lunge, dx, dx, 0], y: [0, dy, dy, dy - 24, dy, dy, 0], times: [0, 0.22, 0.38, 0.44, 0.52, 0.8, 1] }
+          : { x: [0, dx, dx, 0], y: [0, dy, dy, 0], times: [0, 0.22, 0.8, 1] }
+      animate(scope.current, { x: path.x, y: path.y }, { duration: DUEL_SECONDS, times: path.times, ease: 'easeInOut' })
     }
-    if (fight.took > 0) timers.push(setTimeout(() => setReacting('hit'), 560), setTimeout(() => setReacting(null), 1200))
+    if (duel.took > 0) {
+      at(2.5, () => setReacting('hit'))
+      at(3.1, () => setReacting(null))
+    }
+    if (duel.won) {
+      at(3.1, () => setReacting('win'))
+      at(4.4, () => setReacting(null))
+    }
+    at(DUEL_SECONDS, () => setDueling(false))
     return () => timers.forEach(clearTimeout)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- replay only for a new duel
-  }, [fight])
+  }, [duel?.nonce])
 
-  // Transient reaction animation whenever a new effect arrives.
+  // Local, non-networked strolls around home that avoid water and obstacles.
   useEffect(() => {
-    if (!effect) return
-    setReacting(effect.kind)
-    const t = setTimeout(() => setReacting(null), 1100)
-    return () => clearTimeout(t)
-  }, [effect])
-
-  // Local, non-networked wandering around the creature's home spot.
-  useEffect(() => {
-    if (isAsleep || ko || reduce) return
+    if (isAsleep || ko || reduce || dueling) return
     let timer: ReturnType<typeof setTimeout>
     const step = () => {
       setWander((w) => {
-        const x = Math.round((Math.random() - 0.5) * 90)
-        return { x, y: Math.round((Math.random() - 0.5) * 40), flip: x < w.x }
+        for (let i = 0; i < 5; i++) {
+          const x = Math.round((Math.random() - 0.5) * 220)
+          const y = Math.round((Math.random() - 0.5) * 110)
+          if (!isBlocked(home.x + x, home.y + y)) return { x, y, flip: x < w.x }
+        }
+        return { x: 0, y: 0, flip: w.flip }
       })
-      timer = setTimeout(step, 4000 + Math.random() * 6000)
+      timer = setTimeout(step, 5000 + Math.random() * 7000)
     }
-    timer = setTimeout(step, 800 + Math.random() * 4000)
+    timer = setTimeout(step, 800 + Math.random() * 5000)
     return () => clearTimeout(timer)
-  }, [isAsleep, ko, reduce])
+  }, [isAsleep, ko, reduce, dueling, home.x, home.y])
 
   const rarity = RARITY_STYLE[creature.rarity]
   const shiny = creature.rarity === 'legendary' || creature.rarity === 'epic'
+  const pose = reduce ? undefined : reacting ? REACTION[reacting] : MOOD_LOOP[baseMood]
 
   return (
     <div
       className="absolute -translate-x-1/2 -translate-y-full"
-      style={{ left: `${creature.position_x}%`, top: `${creature.position_y}%`, zIndex: lunging ? 990 : selected ? 980 : Math.round(creature.position_y * 10) }}
+      style={{ left: home.x, top: home.y, zIndex: dueling ? 1800 : selected ? 1850 : home.y }}
     >
       <motion.div
-        initial={spawn ? { y: -320, scale: 0.3, opacity: 0 } : { scale: 0.6, opacity: 0 }}
-        animate={{ y: 0, scale: 1, opacity: 1 }}
-        transition={spawn ? { type: 'spring', bounce: 0.5, duration: 1.4 } : { duration: 0.4, delay: Math.random() * 0.6 }}
+        initial={spawnFrom ? { x: spawnFrom.dx, y: spawnFrom.dy, scale: 0, opacity: 0 } : { scale: 0.6, opacity: 0 }}
+        animate={spawnFrom ? { x: [spawnFrom.dx, spawnFrom.dx, 0], y: [spawnFrom.dy, spawnFrom.dy, 0], scale: [0, 1.3, 1], opacity: 1 } : { scale: 1, opacity: 1 }}
+        transition={
+          spawnFrom
+            ? { x: { duration: 4, times: [0, 0.35, 1], ease: 'easeInOut' }, y: { duration: 4, times: [0, 0.35, 1], ease: 'easeInOut' }, scale: { duration: 0.9 }, opacity: { duration: 0.3 } }
+            : { duration: 0.4, delay: Math.random() * 0.6 }
+        }
       >
         <div ref={scope}>
-        <motion.div animate={{ x: wander.x, y: wander.y }} transition={{ duration: 2.6, ease: 'easeInOut' }}>
-          <button
-            type="button"
-            onClick={() => onSelect(creature)}
-            aria-label={`${creature.name}, ${creature.species}`}
-            className="group relative flex cursor-pointer flex-col items-center"
-          >
-            {spawn && <SpawnRing />}
-            {shiny && (
-              <motion.div
-                aria-hidden
-                className="absolute left-1/2 top-[45%] h-28 w-28 -translate-x-1/2 -translate-y-1/2 rounded-full blur-xl"
-                style={{ background: rarity.bg }}
-                animate={{ opacity: [0.35, 0.75, 0.35], scale: [0.9, 1.08, 0.9] }}
-                transition={{ duration: 2.4, ...LOOP }}
-              />
-            )}
-            <motion.div
-              // A fresh element per state: interrupting Motion's looping keyframes mid-flight throws.
-              key={reduce ? 'still' : (reacting ?? baseMood)}
-              className="relative"
-              style={{ transformOrigin: '50% 100%', filter: ko ? 'grayscale(0.85)' : undefined }}
-              animate={reduce ? undefined : reacting ? REACTION[reacting] : MOOD_LOOP[baseMood]}
+          <motion.div animate={{ x: wander.x, y: wander.y }} transition={{ duration: 3.4, ease: 'easeInOut' }}>
+            <button
+              type="button"
+              onClick={() => onSelect(creature)}
+              aria-label={`${creature.name}, ${creature.species}${mine ? ', yours' : ''}`}
+              className="group relative flex cursor-pointer flex-col items-center outline-none"
             >
-              <img
-                src={imageUrl(creature.image_path)}
-                alt=""
-                draggable={false}
-                loading="lazy"
-                className={`creature-cutout h-[104px] w-[104px] select-none object-contain transition-transform group-hover:scale-110 ${wander.flip ? '-scale-x-100' : ''}`}
-              />
-            </motion.div>
-            <div className="-mt-3 h-3 w-16 rounded-[50%] bg-coffee/25" aria-hidden />
-            <span
-              className={`mt-1 max-w-36 truncate rounded-full border-2 border-coffee px-2 py-0.5 font-display text-xs font-bold leading-tight ${
-                selected ? 'bg-coffee text-cream' : 'bg-cream/95'
-              }`}
-              style={shiny && !selected ? { background: rarity.bg } : undefined}
-            >
-              {creature.name}
-            </span>
-            {(hp < 100 || ko) && <HpBar hp={hp} />}
-            {isAsleep && <Zzz />}
-            {ko && <Dizzy />}
-            <AnimatePresence>{effect && <Burst key={effect.nonce} effect={effect} />}</AnimatePresence>
-            {fight && <FightFx key={fight.nonce} fight={fight} />}
-          </button>
-        </motion.div>
+              {spawnFrom && <SpawnRing />}
+              {selected && (
+                <motion.span
+                  aria-hidden
+                  className="pointer-events-none absolute left-1/2 top-[78%] h-10 w-32 -translate-x-1/2 rounded-[50%] border-4 border-gold"
+                  animate={{ scale: [1, 1.12, 1], opacity: [0.9, 0.5, 0.9] }}
+                  transition={{ duration: 1.6, ...LOOP }}
+                />
+              )}
+              {shiny && (
+                <motion.div
+                  aria-hidden
+                  className="absolute left-1/2 top-[45%] h-28 w-28 -translate-x-1/2 -translate-y-1/2 rounded-full blur-xl"
+                  style={{ background: rarity.bg }}
+                  animate={{ opacity: [0.35, 0.75, 0.35], scale: [0.9, 1.08, 0.9] }}
+                  transition={{ duration: 2.4, ...LOOP }}
+                />
+              )}
+              <div className="transition-transform duration-200 group-hover:-translate-y-1.5 group-hover:scale-110 group-focus-visible:scale-110">
+                <motion.div
+                  // A fresh element per state: interrupting Motion's looping keyframes mid-flight throws.
+                  key={reduce ? 'still' : (reacting ?? baseMood)}
+                  className="relative"
+                  style={{ transformOrigin: '50% 100%', filter: ko ? 'grayscale(0.85)' : undefined }}
+                  animate={pose}
+                >
+                  <img
+                    src={imageUrl(creature.image_path)}
+                    alt=""
+                    draggable={false}
+                    loading="lazy"
+                    className={`creature-cutout h-[120px] w-[120px] select-none object-contain ${wander.flip ? '-scale-x-100' : ''}`}
+                  />
+                </motion.div>
+              </div>
+              <div className="-mt-3 h-3 w-16 rounded-[50%] bg-coffee/25" aria-hidden />
+              <span
+                className={`mt-1 flex max-w-40 items-center gap-1 truncate rounded-full border-2 border-coffee px-2 py-0.5 font-display text-xs font-bold leading-tight shadow-sticker-sm transition-colors group-hover:bg-coffee group-hover:text-cream ${
+                  selected ? 'bg-coffee text-cream' : 'bg-cream/95'
+                }`}
+                style={shiny && !selected ? { background: rarity.bg } : undefined}
+              >
+                {mine && <span className="text-[10px] text-pink" aria-hidden>●</span>}
+                {creature.name}
+              </span>
+              <span className="pointer-events-none mt-0.5 hidden max-w-40 truncate rounded-full bg-coffee/80 px-2 text-[10px] font-bold text-cream group-hover:block">
+                {creature.species}
+              </span>
+              {(hp < 100 || ko) && <HpBar hp={hp} />}
+              {isAsleep && <Zzz />}
+              {ko && <Dizzy />}
+              <AnimatePresence>{effect && <Burst key={effect.nonce} effect={effect} />}</AnimatePresence>
+              {duel && <FightFx key={duel.nonce} fight={duel} />}
+              <AnimatePresence>{bubble && <Bubble key={bubble.nonce} text={bubble.text} />}</AnimatePresence>
+            </button>
+          </motion.div>
         </div>
       </motion.div>
     </div>
   )
 })
+
+function Bubble({ text }: { text: string }) {
+  return (
+    <motion.span
+      className="pointer-events-none absolute bottom-[calc(100%-8px)] left-1/2 w-max max-w-48 -translate-x-1/2 rounded-2xl rounded-bl-sm border-2 border-coffee bg-white px-2.5 py-1.5 text-left text-xs font-bold leading-snug shadow-sticker-sm"
+      initial={{ opacity: 0, y: 8, scale: 0.8 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: -6 }}
+    >
+      {text}
+    </motion.span>
+  )
+}
+
+function HpBar({ hp }: { hp: number }) {
+  const color = hp > 60 ? '#8FB07A' : hp > 30 ? '#F3C969' : '#F2A39C'
+  return (
+    <span className="mt-0.5 block h-2.5 w-16 overflow-hidden rounded-full border-2 border-coffee bg-white" aria-label={`${hp} HP`}>
+      <span className="block h-full transition-[width] duration-700" style={{ width: `${hp}%`, background: color }} />
+    </span>
+  )
+}
+
+function Dizzy() {
+  return (
+    <motion.span
+      aria-hidden
+      className="pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 text-2xl"
+      animate={{ rotate: 360 }}
+      transition={{ duration: 2, repeat: Infinity, ease: 'linear' }}
+    >
+      💫
+    </motion.span>
+  )
+}
+
+function FightFx({ fight }: { fight: Fight }) {
+  return (
+    <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0">
+      {fight.role === 'defender' && (
+        <motion.span
+          className="absolute left-1/2 top-6 -translate-x-1/2 text-5xl"
+          initial={{ scale: 0, opacity: 0 }}
+          animate={{ scale: [0, 1.6, 1.2], opacity: [0, 1, 0] }}
+          transition={{ duration: 0.7, delay: 2.4 }}
+        >
+          💥
+        </motion.span>
+      )}
+      {fight.took > 0 && (
+        <motion.span
+          className="absolute left-1/2 top-0 -translate-x-1/2 font-display text-3xl font-black text-[#c2453a]"
+          style={{ WebkitTextStroke: '1.5px #fff' }}
+          initial={{ y: 0, opacity: 0 }}
+          animate={{ y: -56, opacity: [0, 1, 1, 0] }}
+          transition={{ duration: 1.8, delay: 2.5, times: [0, 0.1, 0.7, 1] }}
+        >
+          -{fight.took}
+        </motion.span>
+      )}
+      {fight.won && (
+        <motion.span
+          className="absolute -top-10 left-1/2 -translate-x-1/2 text-3xl"
+          initial={{ scale: 0, opacity: 0 }}
+          animate={{ scale: [0, 1.4, 1], opacity: [0, 1, 0], y: [0, -10, -30] }}
+          transition={{ duration: 1.8, delay: 3.1 }}
+        >
+          🏆
+        </motion.span>
+      )}
+      {fight.ko && (
+        <motion.span
+          className="absolute -top-12 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border-2 border-coffee bg-gold px-3 font-display text-xl font-black shadow-sticker-sm"
+          initial={{ scale: 0, opacity: 0 }}
+          animate={{ scale: [0, 1.35, 1, 1], opacity: [0, 1, 1, 0] }}
+          transition={{ duration: 2.6, delay: 2.8, times: [0, 0.15, 0.3, 1] }}
+        >
+          KO!
+        </motion.span>
+      )}
+    </span>
+  )
+}
 
 function Burst({ effect }: { effect: Effect }) {
   const symbol = PARTICLE[effect.kind]
@@ -223,84 +348,24 @@ function SpawnRing() {
         aria-hidden
         className="pointer-events-none absolute left-1/2 top-1/2 h-24 w-24 -translate-x-1/2 -translate-y-1/2 rounded-full border-4 border-gold"
         initial={{ scale: 0.2, opacity: 1 }}
-        animate={{ scale: 3, opacity: 0 }}
-        transition={{ duration: 1.4, delay: 0.9 }}
+        animate={{ scale: 3.2, opacity: 0 }}
+        transition={{ duration: 1.4, delay: 0.2 }}
       />
-      {Array.from({ length: 10 }, (_, i) => {
-        const a = (i / 10) * Math.PI * 2
+      {Array.from({ length: 12 }, (_, i) => {
+        const a = (i / 12) * Math.PI * 2
         return (
           <motion.span
             key={i}
             aria-hidden
             className="pointer-events-none absolute left-1/2 top-1/2 text-lg"
             initial={{ x: 0, y: 0, opacity: 0 }}
-            animate={{ x: Math.cos(a) * 110, y: Math.sin(a) * 80, opacity: [0, 1, 0] }}
-            transition={{ duration: 1.2, delay: 0.95 }}
+            animate={{ x: Math.cos(a) * 120, y: Math.sin(a) * 85, opacity: [0, 1, 0] }}
+            transition={{ duration: 1.3, delay: 0.25 }}
           >
             ✨
           </motion.span>
         )
       })}
     </>
-  )
-}
-
-function HpBar({ hp }: { hp: number }) {
-  const color = hp > 60 ? '#8FB07A' : hp > 30 ? '#F3C969' : '#F2A39C'
-  return (
-    <span className="mt-0.5 block h-2.5 w-16 overflow-hidden rounded-full border-2 border-coffee bg-white" aria-label={`${hp} HP`}>
-      <span className="block h-full transition-[width] duration-700" style={{ width: `${hp}%`, background: color }} />
-    </span>
-  )
-}
-
-function Dizzy() {
-  return (
-    <motion.span
-      aria-hidden
-      className="pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 text-2xl"
-      animate={{ rotate: 360 }}
-      transition={{ duration: 2, repeat: Infinity, ease: 'linear' }}
-    >
-      💫
-    </motion.span>
-  )
-}
-
-function FightFx({ fight }: { fight: Fight }) {
-  return (
-    <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0">
-      {fight.role === 'defender' && (
-        <motion.span
-          className="absolute left-1/2 top-6 -translate-x-1/2 text-5xl"
-          initial={{ scale: 0, opacity: 0 }}
-          animate={{ scale: [0, 1.6, 1.2], opacity: [0, 1, 0] }}
-          transition={{ duration: 0.7, delay: 0.5 }}
-        >
-          💥
-        </motion.span>
-      )}
-      {fight.took > 0 && (
-        <motion.span
-          className="absolute left-1/2 top-0 -translate-x-1/2 font-display text-3xl font-black text-[#c2453a]"
-          style={{ WebkitTextStroke: '1.5px #fff' }}
-          initial={{ y: 0, opacity: 0 }}
-          animate={{ y: -56, opacity: [0, 1, 1, 0] }}
-          transition={{ duration: 1.7, delay: 0.6, times: [0, 0.1, 0.7, 1] }}
-        >
-          -{fight.took}
-        </motion.span>
-      )}
-      {fight.ko && (
-        <motion.span
-          className="absolute -top-12 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border-2 border-coffee bg-gold px-3 font-display text-xl font-black shadow-sticker-sm"
-          initial={{ scale: 0, opacity: 0 }}
-          animate={{ scale: [0, 1.35, 1, 1], opacity: [0, 1, 1, 0] }}
-          transition={{ duration: 2.6, delay: 0.8, times: [0, 0.15, 0.3, 1] }}
-        >
-          KO!
-        </motion.span>
-      )}
-    </span>
   )
 }

@@ -1,55 +1,117 @@
-import { AnimatePresence, motion } from 'motion/react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Activity, Sparkles, Trophy, WifiOff, X } from 'lucide-react'
-import { useWorld, type ActivityItem, type Interaction, type PresenceUser } from '../hooks/useWorld'
-import { PUPUSA_QUIPS, pick } from '../lib/copy'
-import { CREATURE_SELECT, imageUrl, RARITY_STYLE, supabase, type Creature, type Profile } from '../lib/supabase'
-import { CreatePanel } from './CreatePanel'
+import { AnimatePresence, motion, useMotionValueEvent } from 'motion/react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Sparkles } from 'lucide-react'
+import { useCamera } from '../hooks/useCamera'
+import { useWorld } from '../hooks/useWorld'
+import { COOKING_LINES, pick, PUPUSA_QUIPS, type Vibe } from '../lib/copy'
+import { ACHIEVEMENTS } from '../lib/progression'
+import { CREATURE_SELECT, isKO, supabase, type Creature, type Profile } from '../lib/supabase'
+import { ARENA, ARENA_SPOTS, registerObstacles, settleHome, SPAWN_POINT, WORLD_H, WORLD_W, zoneAt, zoneById, type Zone } from '../lib/world'
+import { CreatePanel, RevealModal } from './CreatePanel'
 import { CreatureSheet } from './CreatureSheet'
 import { CreatureSprite } from './CreatureSprite'
+import { autoPhase, DayCycle, PHASES, type Phase } from './DayCycle'
+import { ActivityFeed, ActivityList, DuelBanner, Header, HostBubble, Minimap, NavCluster, Popover, PresenceList, Ranking } from './Hud'
+import { Passport } from './Passport'
 import { Pupusa } from './Pupusa'
-import { Scenery } from './Scenery'
+import { Ambient, LANTERNS, OBSTACLES, Props, Terrain } from './Scenery'
+import { Toasts, useToasts } from './Toasts'
 
-const worldSize = () => ({ w: Math.max(window.innerWidth, 1400), h: Math.max(window.innerHeight, 900) })
+type Gen =
+  | { status: 'idle' }
+  | { status: 'cooking'; prompt: string; vibe: Vibe | null; started: number }
+  | { status: 'error'; prompt: string; vibe: Vibe | null; error: string }
+  | { status: 'done'; creature: Creature }
+
+const isDesktop = () => window.innerWidth >= 640
+
+// Creatures never stand behind trees, stalls or palms, where the canopy would hide them.
+registerObstacles(OBSTACLES)
 
 export function World({ profile, deepLinkId }: { profile: Profile; deepLinkId: string | null }) {
-  const w = useWorld(profile)
+  const { toasts, notify, dismiss } = useToasts()
+  const viewport = useRef<HTMLDivElement>(null)
+  const cam = useCamera(viewport)
+  const homes = useRef(new Map<string, { x: number; y: number }>())
+  const focusRef = useRef<(c: Creature) => void>(() => {})
+
+  /** Stable home per creature: computed once, so new arrivals never make others jump. */
+  const homeOf = useCallback((c: Creature) => {
+    let h = homes.current.get(c.id)
+    if (!h) {
+      h = settleHome(c, homes.current.values())
+      homes.current.set(c.id, h)
+    }
+    return h
+  }, [])
+
+  const w = useWorld(profile, {
+    onSpawn: (c) => {
+      const h = homeOf(c)
+      notify({
+        emoji: '✨',
+        title: `${c.name} just appeared`,
+        body: `A ${c.rarity} ${c.species} near ${zoneAt(h.x, h.y).name}`,
+        action: { label: 'Go', onClick: () => focusRef.current(c) },
+      })
+    },
+    onLevelUp: (l) => {
+      notify({ emoji: '🎉', title: `Level ${l.level}: ${l.title}!`, body: 'Pupusa is mildly impressed. That is a lot.', tone: 'celebrate' })
+      w.setHostLine(`${l.title}? Look at you. I'll allow it.`)
+    },
+    onAchievement: (code) => {
+      const a = ACHIEVEMENTS[code]
+      if (a) notify({ emoji: a.emoji, title: `Achievement: ${a.title}`, body: `${a.description} +${a.xp} XP`, tone: 'celebrate' })
+    },
+  })
   const { creatures, setStatus, setHostLine, addCreature, interact } = w
-  const scroller = useRef<HTMLDivElement>(null)
-  const [size, setSize] = useState(worldSize)
+
   const [selected, setSelected] = useState<Creature | null>(null)
   const [creating, setCreating] = useState(false)
-  const [panel, setPanel] = useState<'ranking' | 'activity' | null>(null)
+  const [gen, setGen] = useState<Gen>({ status: 'idle' })
+  const [panel, setPanel] = useState<'ranking' | 'activity' | 'presence' | null>(null)
+  const [passport, setPassport] = useState(false)
+  const [mapOpen, setMapOpen] = useState(isDesktop)
+  const [phase, setPhase] = useState<Phase>(autoPhase)
+  const [bubbles, setBubbles] = useState<Record<string, { text: string; nonce: number }>>({})
+  const mineCursor = useRef(0)
+  const spawnOffsets = useRef(new Map<string, { dx: number; dy: number }>())
+  /** Stable object per creature, so re-renders never restart its arrival walk. */
+  const spawnFor = (c: Creature, home: { x: number; y: number }) => {
+    if (!w.spawned[c.id]) return undefined
+    let o = spawnOffsets.current.get(c.id)
+    if (!o) {
+      o = { dx: SPAWN_POINT.x - home.x, dy: SPAWN_POINT.y - home.y }
+      spawnOffsets.current.set(c.id, o)
+    }
+    return o
+  }
 
-  useEffect(() => {
-    const onResize = () => setSize(worldSize())
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
+  const say = useCallback((id: string, text: string) => {
+    const nonce = performance.now()
+    setBubbles((b) => ({ ...b, [id]: { text, nonce } }))
+    setTimeout(
+      () =>
+        setBubbles((b) => {
+          if (b[id]?.nonce !== nonce) return b
+          const next = { ...b }
+          delete next[id]
+          return next
+        }),
+      4500,
+    )
   }, [])
 
-  useLayoutEffect(() => {
-    const el = scroller.current
-    if (el) el.scrollTo({ left: (el.scrollWidth - el.clientWidth) / 2, top: (el.scrollHeight - el.clientHeight) / 2 })
-  }, [])
-
-  // Pupusa keeps talking every now and then.
-  useEffect(() => {
-    const t = setInterval(() => setHostLine(pick(PUPUSA_QUIPS)), 22000)
-    return () => clearInterval(t)
-  }, [setHostLine])
-
+  /** Flies to a creature, leaving room for the sheet (side panel on desktop, bottom sheet on phones). */
   const focus = useCallback(
     (c: Creature) => {
-      const el = scroller.current
-      if (el) {
-        el.scrollTo({
-          left: (c.position_x / 100) * size.w - el.clientWidth / 2,
-          top: (c.position_y / 100) * size.h - el.clientHeight / 2,
-          behavior: 'smooth',
-        })
-      }
+      const h = homeOf(c)
+      const z = Math.max(cam.z.get(), 0.85)
+      const dx = isDesktop() ? 205 / z : 0
+      const dy = isDesktop() ? -40 : (window.innerHeight * 0.26) / z
+      cam.flyTo(h.x + dx, h.y - 60 + dy, z)
     },
-    [size],
+    [cam, homeOf],
   )
 
   const open = useCallback(
@@ -60,6 +122,9 @@ export function World({ profile, deepLinkId }: { profile: Profile; deepLinkId: s
     },
     [focus],
   )
+  useEffect(() => {
+    focusRef.current = open
+  }, [open])
 
   const close = () => {
     setSelected(null)
@@ -81,98 +146,198 @@ export function World({ profile, deepLinkId }: { profile: Profile; deepLinkId: s
       })
   }, [deepLinkId, addCreature, open])
 
-  useEffect(() => setStatus(creating ? 'creating' : selected ? 'interacting' : 'exploring'), [creating, selected, setStatus])
+  const dueling = w.duels.length > 0 && w.duels[0].battle.attacker_user_id === profile.id
+  useEffect(
+    () => setStatus(gen.status === 'cooking' || creating ? 'creating' : dueling ? 'dueling' : selected ? 'interacting' : 'exploring'),
+    [creating, gen.status, dueling, selected, setStatus],
+  )
+
+  // Pupusa keeps talking every now and then.
+  useEffect(() => {
+    const t = setInterval(() => !document.hidden && setHostLine(pick(PUPUSA_QUIPS)), 24000)
+    return () => clearInterval(t)
+  }, [setHostLine])
+
+  // Ambient life: creatures chat in their own voice and greet neighbours. Local only, no AI calls.
+  const creaturesRef = useRef(creatures)
+  useEffect(() => {
+    creaturesRef.current = creatures
+  }, [creatures])
+  useEffect(() => {
+    const t = setInterval(() => {
+      const awake = creaturesRef.current.filter((c) => !isKO(c))
+      if (document.hidden || awake.length === 0) return
+      const a = pick(awake)
+      if (Math.random() < 0.55 && a.catchphrases?.length) return say(a.id, pick(a.catchphrases))
+      const ha = homeOf(a)
+      const b = awake.find((o) => o.id !== a.id && Math.hypot(homeOf(o).x - ha.x, homeOf(o).y - ha.y) < 280)
+      if (!b) return
+      say(a.id, pick(['👋', '💞', '🎶', '🤝', '😆', '🥥']))
+      setTimeout(() => say(b.id, pick(['👋', '😊', '💞', '🎶'])), 700)
+    }, 6500)
+    return () => clearInterval(t)
+  }, [homeOf, say])
+
+  // Exploring Murciélago Bay or Pacoche Forest unlocks their achievements (once).
+  const visited = useRef(new Set<string>())
+  const lastCheck = useRef(0)
+  const checkZone = () => {
+    const now = Date.now()
+    if (now - lastCheck.current < 700) return
+    lastCheck.current = now
+    const c = cam.center()
+    for (const id of ['bay', 'forest'] as const) {
+      const z = zoneById(id)
+      if (!visited.current.has(id) && Math.hypot(z.x - c.x, z.y - c.y) < 380) {
+        visited.current.add(id)
+        supabase.rpc('visit_zone', { p_zone: id }).then(() => {})
+      }
+    }
+  }
+  useMotionValueEvent(cam.x, 'change', checkZone)
+  useMotionValueEvent(cam.y, 'change', checkZone)
+
+  async function generate(prompt: string, vibe: Vibe | null) {
+    setCreating(false)
+    setGen({ status: 'cooking', prompt, vibe, started: Date.now() })
+    const { data, error } = await supabase.functions.invoke<{ creature: Creature }>('generate-creature', { body: { prompt, vibe } })
+    if (error || !data?.creature) {
+      let message = 'Pupusa lost the connection to the creature lab. Check your internet and try again.'
+      try {
+        const body = await (error as { context?: Response }).context?.json()
+        if (body?.error) message = body.error
+      } catch {
+        /* keep the default message */
+      }
+      setGen({ status: 'error', prompt, vibe, error: message })
+      setCreating(true)
+      return
+    }
+    addCreature(data.creature, true)
+    setGen({ status: 'done', creature: data.creature })
+    setHostLine(data.creature.pupusa_says ?? `Welcome, ${data.creature.name}. Behave. Or don't.`)
+  }
+
+  const goTo = (target: string) => {
+    if (target === 'arena') return cam.flyTo(ARENA.x, ARENA.y + 40, 0.9)
+    const c = creatures.find((x) => x.id === target)
+    if (c) open(c)
+  }
+
+  const mine = creatures.filter((c) => c.creator_id === profile.id)
+  const findMine = () => {
+    if (!mine.length) return
+    open(mine[mineCursor.current++ % mine.length])
+  }
 
   const live = selected ? (creatures.find((c) => c.id === selected.id) ?? selected) : null
-  const index = new Map(creatures.map((c) => [c.id, c]))
-  // ponytail: fighters come from the loaded page of creatures; query the user's own if older ones matter.
-  const mine = creatures.filter((c) => c.creator_id === profile.id)
   const asleep = (c: Creature) => w.sleeping[c.id] ?? c.mood === 'sleepy'
+  const index = new Map(creatures.map((c) => [c.id, c]))
+  const activeDuel = w.duels[0]
 
   return (
-    <div className="fixed inset-0 overflow-hidden">
-      <div ref={scroller} className="no-scrollbar isolate absolute inset-0 overflow-auto overscroll-none">
-        <div className="relative" style={{ width: size.w, height: size.h }}>
-          <Scenery />
+    <div className="fixed inset-0 overflow-hidden bg-[#87C5D5]">
+      <div ref={viewport} className="absolute inset-0 cursor-grab touch-none select-none active:cursor-grabbing" aria-label="Pupusa world. Drag to explore, scroll or pinch to zoom.">
+        <motion.div className="absolute left-0 top-0" style={{ x: cam.x, y: cam.y, scale: cam.z, width: WORLD_W, height: WORLD_H, transformOrigin: '0 0' }}>
+          <Terrain />
+          <Props />
           {creatures.map((c) => {
+            const home = homeOf(c)
             const fight = w.fights[c.id]
-            const foe = fight?.role === 'attacker' ? index.get(fight.opponentId) : undefined
+            const spot = fight && (fight.role === 'attacker' ? ARENA_SPOTS.attacker : ARENA_SPOTS.defender)
+            const foe = fight && index.get(fight.opponentId)
             return (
               <CreatureSprite
                 key={c.id}
                 creature={c}
+                home={home}
                 effect={w.effects[c.id]}
                 sleeping={w.sleeping[c.id]}
-                spawn={w.spawned[c.id]}
-                fight={fight}
-                lunge={foe && { x: ((foe.position_x - c.position_x) / 100) * size.w, y: ((foe.position_y - c.position_y) / 100) * size.h }}
+                spawnFrom={spawnFor(c, home)}
+                duel={fight && spot && foe ? { ...fight, dx: spot.x - home.x, dy: spot.y - home.y, lunge: fight.role === 'attacker' ? 110 : 0 } : undefined}
+                bubble={bubbles[c.id]}
                 selected={selected?.id === c.id}
+                mine={c.creator_id === profile.id}
                 onSelect={open}
               />
             )
           })}
-        </div>
+          <Ambient />
+          <ArenaCheers cheers={w.cheers} />
+          <DayCycle phase={phase} lanterns={LANTERNS} />
+        </motion.div>
       </div>
 
       {w.loaded && creatures.length === 0 && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center p-6">
           <div className="sticker max-w-sm p-5 text-center">
-            <p className="font-display text-2xl font-black">This meadow is suspiciously quiet.</p>
+            <p className="font-display text-2xl font-black">This coast is suspiciously quiet.</p>
             <p className="mt-1 font-bold opacity-75">Create the first creature and Pupusa will finally have someone to judge.</p>
           </div>
         </div>
       )}
 
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-[1200] flex items-start justify-between gap-2 p-3 sm:p-4">
-        <div className="sticker pointer-events-auto flex items-center gap-2 py-1 pl-1.5 pr-4">
-          <Pupusa size={44} />
-          <div>
-            <p className="font-display text-2xl font-black leading-none">Pupusa</p>
-            <p className="hidden text-xs font-bold opacity-70 sm:block">Create creatures. Share chaos.</p>
-          </div>
-        </div>
-        <div className="pointer-events-auto flex items-center gap-2">
-          {!w.connected && (
-            <span className="sticker flex items-center gap-1.5 px-3 py-2 text-sm font-extrabold">
-              <WifiOff size={16} /> Reconnecting
-            </span>
-          )}
-          <Presence users={w.online} />
-          <IconButton label="Activity" active={panel === 'activity'} onClick={() => setPanel(panel === 'activity' ? null : 'activity')} className="lg:hidden">
-            <Activity size={20} strokeWidth={2.75} />
-          </IconButton>
-          <IconButton label="Ranking" active={panel === 'ranking'} onClick={() => setPanel(panel === 'ranking' ? null : 'ranking')}>
-            <Trophy size={20} strokeWidth={2.75} />
-          </IconButton>
-        </div>
-      </header>
-
-      <ActivityFeed items={w.activity} className="hidden lg:block" />
+      <Header connected={w.connected} online={w.online} profile={profile} xp={w.xp} panel={panel} setPanel={setPanel} onPassport={() => setPassport(true)} />
+      <AnimatePresence>
+        {mapOpen && (
+          <Minimap
+            cam={cam}
+            dots={creatures.map((c) => ({ id: c.id, ...homeOf(c), mine: c.creator_id === profile.id }))}
+            duel={!!activeDuel}
+            onJump={(x, y) => cam.flyTo(x, y)}
+          />
+        )}
+      </AnimatePresence>
+      <NavCluster
+        onZoom={cam.zoomBy}
+        onHome={() => cam.flyTo(SPAWN_POINT.x, SPAWN_POINT.y - 80)}
+        onZone={(z: Zone) => cam.flyTo(z.x, z.y, 0.8)}
+        onMine={findMine}
+        hasMine={mine.length > 0}
+        phase={phase}
+        onPhase={() => setPhase(PHASES[(PHASES.indexOf(phase) + 1) % PHASES.length])}
+        mapOpen={mapOpen}
+        onMap={() => setMapOpen(!mapOpen)}
+      />
+      <ActivityFeed items={w.activity} onGo={goTo} />
       <AnimatePresence>
         {panel === 'activity' && (
           <Popover key="activity" title="What’s happening" onClose={() => setPanel(null)}>
-            <ActivityList items={w.activity} />
+            <ActivityList
+              items={w.activity}
+              onGo={(t) => {
+                setPanel(null)
+                goTo(t)
+              }}
+            />
+          </Popover>
+        )}
+        {panel === 'presence' && (
+          <Popover key="presence" title={`${w.online.length} explorers online`} onClose={() => setPanel(null)}>
+            <PresenceList users={w.online} me={profile.id} />
           </Popover>
         )}
         {panel === 'ranking' && (
           <Popover key="ranking" title="Rankings" onClose={() => setPanel(null)}>
-            <Ranking onPick={(c) => { setPanel(null); addCreature(c, false); open(c) }} />
+            <Ranking
+              onPick={(c) => {
+                setPanel(null)
+                addCreature(c, false)
+                open(c)
+              }}
+            />
           </Popover>
         )}
       </AnimatePresence>
 
-      <HostBubble line={w.hostLine} hidden={!!selected} />
+      <HostBubble line={w.hostLine} hidden={!!selected || !!activeDuel} />
+      <Toasts toasts={toasts} dismiss={dismiss} />
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[1200] flex justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        <motion.button
-          onClick={() => setCreating(true)}
-          className="press pointer-events-auto flex items-center gap-2 rounded-full border-3 border-coffee bg-pink px-6 py-3.5 font-display text-xl font-black shadow-sticker"
-          whileHover={{ scale: 1.04 }}
-          animate={creatures.length === 0 ? { scale: [1, 1.06, 1] } : undefined}
-          transition={creatures.length === 0 ? { duration: 1.4, repeat: Infinity } : undefined}
-        >
-          <Sparkles size={22} strokeWidth={2.75} /> Create a creature
-        </motion.button>
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[1200] flex flex-col items-center gap-3 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <AnimatePresence>
+          {activeDuel && <DuelBanner key={activeDuel.battle.id} duel={activeDuel} onWatch={() => cam.flyTo(ARENA.x, ARENA.y + 40, 0.95)} onCheer={w.cheer} />}
+        </AnimatePresence>
+        <CreateButton gen={gen} empty={creatures.length === 0} onClick={() => gen.status !== 'cooking' && setCreating(true)} />
       </div>
 
       <AnimatePresence>
@@ -183,22 +348,61 @@ export function World({ profile, deepLinkId }: { profile: Profile; deepLinkId: s
             userId={profile.id}
             sleeping={asleep(live)}
             fighters={mine}
-            onBattle={w.applyBattle}
+            onBattle={(b) => {
+              w.applyBattle(b)
+              cam.flyTo(ARENA.x + (isDesktop() ? 205 / Math.max(cam.z.get(), 0.85) : 0), ARENA.y + 40, Math.max(cam.z.get(), 0.85))
+            }}
             onClose={close}
-            onInteract={(kind: Interaction) => interact(live.id, kind)}
-            onOpen={(c) => { addCreature(c, false); open(c) }}
+            onInteract={(kind) => interact(live.id, kind)}
+            onOpen={(c) => {
+              addCreature(c, false)
+              open(c)
+            }}
+            onLocate={() => focus(live)}
+            onSay={(text) => say(live.id, text)}
+            onPatch={(patch) => w.patchCreature(live.id, patch)}
+            notify={notify}
           />
         )}
         {creating && (
           <CreatePanel
             key="create"
-            onClose={() => setCreating(false)}
-            onCreated={(c) => {
-              addCreature(c, true)
-              setHostLine(c.pupusa_says ?? `Welcome, ${c.name}. Behave. Or don't.`)
-            }}
-            onMeet={(c) => {
+            initialPrompt={gen.status === 'error' ? gen.prompt : ''}
+            initialVibe={gen.status === 'error' ? gen.vibe : null}
+            error={gen.status === 'error' ? gen.error : null}
+            onClose={() => {
               setCreating(false)
+              if (gen.status === 'error') setGen({ status: 'idle' })
+            }}
+            onSubmit={generate}
+          />
+        )}
+        {gen.status === 'done' && (
+          <RevealModal
+            key="reveal"
+            creature={gen.creature}
+            onClose={() => setGen({ status: 'idle' })}
+            onAgain={() => {
+              setGen({ status: 'idle' })
+              setCreating(true)
+            }}
+            onMeet={() => {
+              const c = gen.creature
+              setGen({ status: 'idle' })
+              cam.flyTo(SPAWN_POINT.x, SPAWN_POINT.y - 60, 0.95)
+              setTimeout(() => open(c), 3200) // let it walk home from the plaza first
+            }}
+          />
+        )}
+        {passport && (
+          <Passport
+            key="passport"
+            profile={profile}
+            xp={w.xp ?? 0}
+            onClose={() => setPassport(false)}
+            onOpen={(c) => {
+              setPassport(false)
+              addCreature(c, false)
               open(c)
             }}
           />
@@ -208,159 +412,57 @@ export function World({ profile, deepLinkId }: { profile: Profile; deepLinkId: s
   )
 }
 
-function IconButton({ label, active, onClick, className = '', children }: { label: string; active: boolean; onClick: () => void; className?: string; children: React.ReactNode }) {
-  return (
-    <button
-      onClick={onClick}
-      aria-label={label}
-      aria-pressed={active}
-      className={`sticker press grid h-12 w-12 place-items-center rounded-2xl ${active ? 'bg-pink!' : ''} ${className}`}
-    >
-      {children}
-    </button>
-  )
-}
-
-function Presence({ users }: { users: PresenceUser[] }) {
-  const shown = users.slice(0, 5)
-  return (
-    <div className="sticker flex h-12 items-center gap-2 rounded-2xl pl-2 pr-3" title={users.map((u) => u.username).join(', ')}>
-      <div className="flex -space-x-2">
-        {shown.map((u) => (
-          <span key={u.id} className="relative grid h-8 w-8 place-items-center rounded-full border-2 border-coffee bg-white text-base" title={`${u.username} is ${u.status}`}>
-            {u.avatar}
-            {u.status === 'creating' && <span className="absolute -right-1 -top-1 text-[10px]">✨</span>}
-          </span>
-        ))}
-      </div>
-      <span className="text-sm font-extrabold">
-        <span className="mr-1 inline-block h-2.5 w-2.5 rounded-full bg-[#5fae5a] align-middle" />
-        {users.length} <span className="hidden sm:inline">online</span>
-      </span>
-    </div>
-  )
-}
-
-function ActivityFeed({ items, className }: { items: ActivityItem[]; className: string }) {
-  return (
-    <div className={`sticker absolute bottom-4 left-4 z-[1200] w-80 p-3 ${className}`}>
-      <p className="mb-1 font-display text-lg font-black">What’s happening</p>
-      <ActivityList items={items.slice(0, 6)} />
-    </div>
-  )
-}
-
-function ActivityList({ items }: { items: ActivityItem[] }) {
-  if (items.length === 0) return <p className="text-sm font-bold opacity-60">Quiet for now. Pet someone and see what happens.</p>
-  return (
-    <ul className="space-y-1">
-      <AnimatePresence initial={false}>
-        {items.map((a) => (
-          <motion.li
-            key={a.id}
-            layout
-            initial={{ opacity: 0, x: -12 }}
-            animate={{ opacity: 1, x: 0 }}
-            className="flex gap-2 text-sm font-bold leading-snug"
-          >
-            <span aria-hidden>{a.emoji}</span>
-            <span>{a.text}</span>
-          </motion.li>
-        ))}
-      </AnimatePresence>
-    </ul>
-  )
-}
-
-function Popover({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  return (
-    <motion.div
-      className="sticker absolute right-3 top-20 z-[1300] max-h-[70dvh] w-[min(22rem,calc(100vw-1.5rem))] overflow-y-auto p-4 sm:right-4"
-      initial={{ opacity: 0, y: -10 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -10 }}
-    >
-      <div className="mb-2 flex items-center justify-between">
-        <p className="font-display text-xl font-black">{title}</p>
-        <button onClick={onClose} aria-label="Close" className="rounded-full p-1 hover:bg-beige/40">
-          <X size={20} strokeWidth={3} />
-        </button>
-      </div>
-      {children}
-    </motion.div>
-  )
-}
-
-function Ranking({ onPick }: { onPick: (c: Creature) => void }) {
-  const [by, setBy] = useState<'popularity' | 'wins'>('popularity')
-  const [top, setTop] = useState<Creature[] | null>(null)
+function CreateButton({ gen, empty, onClick }: { gen: Gen; empty: boolean; onClick: () => void }) {
+  const [line, setLine] = useState(0)
+  const cooking = gen.status === 'cooking'
   useEffect(() => {
-    setTop(null)
-    supabase
-      .from('creatures')
-      .select(CREATURE_SELECT)
-      .order(by, { ascending: false })
-      .order('created_at', { ascending: true })
-      .limit(10)
-      .then(({ data }) => setTop((data as Creature[]) ?? []))
-  }, [by])
-  const tabs = (
-    <div className="mb-3 grid grid-cols-2 gap-1 rounded-2xl border-2 border-coffee p-1">
-      {(['popularity', 'wins'] as const).map((t) => (
-        <button
-          key={t}
-          onClick={() => setBy(t)}
-          aria-pressed={by === t}
-          className={`rounded-xl py-1.5 text-sm font-extrabold ${by === t ? 'bg-coffee text-cream' : ''}`}
-        >
-          {t === 'popularity' ? 'Most loved' : 'Champions'}
-        </button>
-      ))}
-    </div>
-  )
-  if (!top) return <>{tabs}<p className="text-sm font-bold opacity-60">Counting…</p></>
-  if (top.length === 0) return <>{tabs}<p className="text-sm font-bold opacity-60">No creatures yet. Yours could be number one.</p></>
+    if (!cooking) return
+    const t = setInterval(() => setLine((l) => (l + 1) % COOKING_LINES.length), 2600)
+    return () => clearInterval(t)
+  }, [cooking])
+  if (cooking) {
+    return (
+      <div role="status" className="sticker pointer-events-auto flex items-center gap-3 rounded-full bg-pink py-2 pl-2 pr-5">
+        <motion.div animate={{ y: [0, -6, 0], rotate: [-8, 8, -8] }} transition={{ duration: 0.9, repeat: Infinity }}>
+          <Pupusa size={42} />
+        </motion.div>
+        <div className="leading-tight">
+          <p className="font-display font-black">{COOKING_LINES[line]}</p>
+          <p className="text-xs font-bold opacity-70">Keep exploring. Pupusa will call you.</p>
+        </div>
+      </div>
+    )
+  }
   return (
-    <>
-    {tabs}
-    <ol className="space-y-1.5">
-      {top.map((c, i) => (
-        <li key={c.id}>
-          <button onClick={() => onPick(c)} className="flex w-full items-center gap-3 rounded-2xl p-1.5 text-left hover:bg-beige/30">
-            <span className="w-6 text-center font-display text-lg font-black">{i + 1}</span>
-            <img src={imageUrl(c.image_path)} alt="" className="h-11 w-11 object-contain" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-display font-bold leading-tight">{c.name}</span>
-              <span className="block text-xs font-bold opacity-60">
-                {RARITY_STYLE[c.rarity].label}, by {c.creator?.username ?? 'someone'}
-              </span>
-            </span>
-            <span className="font-extrabold tabular-nums">{by === 'wins' ? `${c.wins} ⚔️` : `${c.popularity} 💗`}</span>
-          </button>
-        </li>
-      ))}
-    </ol>
-    </>
+    <motion.button
+      onClick={onClick}
+      className="press pointer-events-auto flex min-h-14 items-center gap-2 rounded-full border-3 border-coffee bg-pink px-7 py-3.5 font-display text-xl font-black shadow-sticker"
+      whileHover={{ scale: 1.04 }}
+      animate={empty ? { scale: [1, 1.06, 1] } : undefined}
+      transition={empty ? { duration: 1.4, repeat: Infinity } : undefined}
+    >
+      <Sparkles size={22} strokeWidth={2.75} /> Create a creature
+    </motion.button>
   )
 }
 
-function HostBubble({ line, hidden }: { line: string; hidden: boolean }) {
+/** Spectator cheers float above the Duel Grounds for everyone. */
+function ArenaCheers({ cheers }: { cheers: { id: string; emoji: string; by: string }[] }) {
   return (
-    <div className={`pointer-events-none absolute bottom-24 right-3 z-[1200] flex items-end gap-1 sm:bottom-6 sm:right-5 ${hidden ? 'hidden sm:flex' : 'flex'}`}>
-      <AnimatePresence mode="wait">
-        <motion.p
-          key={line}
-          className="sticker mb-10 max-w-[13rem] rounded-br-none px-3 py-2 text-sm font-bold sm:max-w-[15rem]"
-          initial={{ opacity: 0, y: 8, scale: 0.9 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -6 }}
-        >
-          {line}
-        </motion.p>
+    <div className="pointer-events-none absolute" style={{ left: ARENA.x, top: ARENA.y - 40, zIndex: 1900 }}>
+      <AnimatePresence>
+        {cheers.map((c, i) => (
+          <motion.span
+            key={c.id}
+            className="absolute text-3xl"
+            initial={{ x: ((i * 53) % 240) - 120, y: 40, opacity: 0, scale: 0.5 }}
+            animate={{ y: -120, opacity: [0, 1, 1, 0], scale: 1.2 }}
+            transition={{ duration: 2.4, ease: 'easeOut' }}
+          >
+            {c.emoji}
+          </motion.span>
+        ))}
       </AnimatePresence>
-      <motion.div animate={{ rotate: [-3, 3, -3] }} transition={{ duration: 3, repeat: Infinity }}>
-        <Pupusa size={78} />
-      </motion.div>
     </div>
   )
 }
