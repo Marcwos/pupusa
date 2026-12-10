@@ -88,7 +88,7 @@ export function World({ profile, deepLinkId }: { profile: Profile; deepLinkId: s
 
   return (
     <div className="fixed inset-0 overflow-hidden">
-      <div ref={scroller} className="no-scrollbar absolute inset-0 overflow-auto overscroll-none">
+      <div ref={scroller} className="no-scrollbar isolate absolute inset-0 overflow-auto overscroll-none">
         <div className="relative" style={{ width: size.w, height: size.h }}>
           <Scenery />
           {creatures.map((c) => (

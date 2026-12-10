@@ -1,32 +1,68 @@
-# React + TypeScript + Vite
+# Pupusa
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+**A little world of adorable chaos.** Describe any animal, real, fantastic or absurd, and Pupusa (the pug who hosts the place) brings it to life with AI. Every creature joins one shared meadow where everyone online sees it appear, pets it, reacts to it and finds its soulmates, in real time.
 
-Currently, two official plugins are available:
+Live: https://pupusa-two.vercel.app
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Architecture
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```
+React + Vite + Tailwind + Motion (Vercel)
+        │  supabase-js (anon key, RLS enforced)
+        ▼
+Supabase
+├── Auth ............ anonymous sign-in; trigger creates the profile
+├── Postgres ........ profiles, creatures, reactions, generation_requests (RLS on all)
+│   ├── toggle_reaction()   atomic reactions; trigger keeps counts and popularity
+│   ├── start_generation()  per-user and global limits under an advisory lock
+│   └── find_soulmates()    pgvector cosine search over creature_embeddings
+├── Storage ......... public-read "creatures" bucket, writes only from the Edge Function
+├── Realtime
+│   ├── Postgres Changes  new creatures and reaction counts
+│   ├── Presence          who is online and what they are doing (private "world" channel)
+│   └── Broadcast         pet / sleep / wake up / reaction animations (private "world" channel)
+└── Edge Function generate-creature
+        auth → validate → limits → identity (structured JSON + safety verdict)
+        → image (transparent WebP) → Storage → insert → embedding (background)
+        ▼
+    Vercel AI Gateway (OpenAI-compatible): gpt-4.1-mini, gpt-image-2, text-embedding-3-small
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+A creature row is inserted only after its image is stored, so failed generations never show up half-built; an uploaded image is removed if the insert fails. Embeddings run after the response, so Soulmates can never block publishing.
+
+## Run locally
+
+```bash
+npm install
+cp .env.example .env.local   # fill VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY
+npm run dev
+```
+
+## Backend setup (Supabase CLI)
+
+```bash
+supabase link --project-ref <ref>
+supabase db push                 # supabase/migrations
+supabase config push             # enables anonymous sign-ins (supabase/config.jsonc)
+supabase functions deploy generate-creature --no-verify-jwt   # the function verifies the JWT itself
+supabase secrets set AI_GATEWAY_API_KEY=<key>                 # or OPENAI_API_KEY=<key>
+```
+
+Frontend env vars on Vercel: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.
+
+## Implemented
+
+- Anonymous onboarding with nickname and avatar
+- AI creatures: name, species, description, personality, mood, ability, habitat, tags, rarity (weighted roll), Pupusa's comment, transparent sticker image
+- Shared meadow with idle loops by mood, wandering, spawn animation, sleeping state
+- Presence (online list and status), Broadcast interactions with payload validation, Postgres Changes sync with dedupe and resync after reconnect
+- Persistent reactions (love, fire, laugh) with atomic counts; ephemeral pet, sleep and wake up
+- Creature sheet, share link (`/c/:id`, native share, WhatsApp), ranking, activity feed, Soulmates (pgvector)
+- Limits: 1 generation at a time, 6 per user per hour, 300 per hour globally; prompt length checks; AI safety verdict
+
+## Pending
+
+- Upgrading an anonymous guest to a permanent account
+- Per-creature link previews (Open Graph images) for WhatsApp
+- Supabase Queues for async generation, Cron for a daily featured creature
+- Automated tests
