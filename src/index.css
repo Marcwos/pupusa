@@ -1,0 +1,143 @@
+@import "tailwindcss";
+
+@theme {
+  --color-cream: #faf3e7;
+  --color-beige: #dcb58c;
+  --color-coffee: #49352c;
+  --color-pink: #f2a39c;
+  --color-leaf: #b8cca4;
+  --color-meadow: #a9c48f;
+  --color-moss: #7f9f68;
+  --color-pond: #9fd0cf;
+  --color-gold: #f3c969;
+
+  --font-display: "Grandstander", ui-rounded, system-ui, sans-serif;
+  --font-sans: "Nunito", ui-rounded, system-ui, sans-serif;
+
+  --shadow-sticker: 3px 4px 0 0 var(--color-coffee);
+  --shadow-sticker-sm: 2px 2px 0 0 var(--color-coffee);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-meadow);
+  color: var(--color-coffee);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+}
+
+/* A die-cut sticker: the signature surface for every UI panel. */
+@utility sticker {
+  background: var(--color-cream);
+  border: 3px solid var(--color-coffee);
+  border-radius: 22px;
+  box-shadow: var(--shadow-sticker);
+}
+
+@utility press {
+  transition: transform 120ms ease, box-shadow 120ms ease;
+  &:active {
+    transform: translate(2px, 3px);
+    box-shadow: 0 0 0 0 var(--color-coffee);
+  }
+}
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* White die-cut outline around transparent creature images. */
+@utility creature-cutout {
+  filter: drop-shadow(2px 0 0 #fff) drop-shadow(-2px 0 0 #fff) drop-shadow(0 2px 0 #fff)
+    drop-shadow(0 -2px 0 #fff) drop-shadow(2px 4px 0 rgb(73 53 44 / 0.35));
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-coffee);
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+
+@keyframes sway {
+  0%,
+  100% {
+    transform: rotate(-2deg);
+  }
+  50% {
+    transform: rotate(2deg);
+  }
+}
+
+@keyframes drift {
+  from {
+    transform: translateX(-30vw);
+  }
+  to {
+    transform: translateX(130vw);
+  }
+}
+
+@keyframes flutter {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(14px, -10px);
+  }
+  50% {
+    transform: translate(4px, -22px);
+  }
+  75% {
+    transform: translate(-12px, -8px);
+  }
+}
+
+@keyframes ripple {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.25;
+  }
+}
+
+.animate-sway {
+  animation: sway 5s ease-in-out infinite;
+  transform-origin: 50% 100%;
+}
+
+.animate-drift {
+  animation: drift 70s linear infinite;
+}
+
+.animate-flutter {
+  animation: flutter 7s ease-in-out infinite;
+}
+
+.animate-ripple {
+  animation: ripple 4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
