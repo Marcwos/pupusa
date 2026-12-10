@@ -2,6 +2,7 @@ import type { Session } from '@supabase/supabase-js'
 import { useEffect, useState } from 'react'
 import { Onboarding } from './components/Onboarding'
 import { Pupusa } from './components/Pupusa'
+import { World } from './components/World'
 import { supabase, type Profile } from './lib/supabase'
 
 const deepLinkId = window.location.pathname.match(/^\/c\/([0-9a-f-]{36})$/i)?.[1] ?? null
@@ -30,11 +31,7 @@ export default function App() {
 
   if (session === undefined || (session && profile === undefined)) return <Splash />
   if (!profile) return <Onboarding hasSession={!!session} onReady={setProfile} />
-  return (
-    <main className="grid h-full place-items-center">
-      <p className="font-display text-2xl">Hi {profile.username}! The world is being planted. {deepLinkId}</p>
-    </main>
-  )
+  return <World profile={profile} deepLinkId={deepLinkId} />
 }
 
 function Splash() {
