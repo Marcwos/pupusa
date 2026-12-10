@@ -132,6 +132,8 @@ export const CreatureSprite = memo(function CreatureSprite({ creature, effect, s
               />
             )}
             <motion.div
+              // A fresh element per state: interrupting Motion's looping keyframes mid-flight throws.
+              key={reduce ? 'still' : (reacting ?? baseMood)}
               className="relative"
               style={{ transformOrigin: '50% 100%', filter: ko ? 'grayscale(0.85)' : undefined }}
               animate={reduce ? undefined : reacting ? REACTION[reacting] : MOOD_LOOP[baseMood]}
