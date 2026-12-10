@@ -15,7 +15,8 @@ Supabase
 ├── Postgres ........ profiles, creatures, reactions, generation_requests (RLS on all)
 │   ├── toggle_reaction()   atomic reactions; trigger keeps counts and popularity
 │   ├── start_generation()  per-user and global limits under an advisory lock
-│   └── find_soulmates()    pgvector cosine search over creature_embeddings
+│   ├── find_soulmates()    pgvector cosine search over creature_embeddings
+│   └── start_battle() / pet_creature()  duels, HP, knockouts and healing, with cooldowns
 ├── Storage ......... public-read "creatures" bucket, writes only from the Edge Function
 ├── Realtime
 │   ├── Postgres Changes  new creatures and reaction counts
@@ -61,6 +62,7 @@ Frontend env vars on Vercel: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.
 - Presence (online list and status), Broadcast interactions with payload validation, Postgres Changes sync with dedupe and resync after reconnect
 - Persistent reactions (love, fire, laugh) with atomic counts; ephemeral pet, sleep and wake up
 - Creature sheet, share link (`/c/:id`, native share, WhatsApp), ranking, activity feed, Soulmates (pgvector)
+- Chaos Duels: challenge someone else's creature with one of yours; `start_battle()` decides the winner in SQL (rarity + dice), applies HP and 10-minute knockouts atomically, and Realtime plays the same duel for everyone; `narrate-battle` has Pupusa comment on it; petting (`pet_creature()`) heals or shortens a knockout; Champions ranking by wins
 - Limits: 1 generation at a time, 6 per user per hour, 300 per hour globally; prompt length checks; AI safety verdict
 
 ## Pending
